@@ -26,9 +26,28 @@ export const EmployeeNodeSchema = z
     dottedLineManagerIds: z.array(z.string().min(1)).optional(),
     roles: z.array(EmployeeRoleSchema).min(1),
     hrbpDepartments: z.array(z.string().min(1)).optional(),
-    status: EmployeeStatusSchema.optional()
+    status: EmployeeStatusSchema.optional(),
+    level: z.number().int().optional()
   })
   .strict();
+
+export const TargetConditionsSchema = z
+  .object({
+    roles: z.array(EmployeeRoleSchema).min(1).optional(),
+    statuses: z.array(EmployeeStatusSchema).min(1).optional(),
+    locationIds: z.array(z.string().min(1)).min(1).optional(),
+    minLevel: z.number().int().optional(),
+    maxLevel: z.number().int().optional()
+  })
+  .strict()
+  .refine((target) => Object.values(target).some((condition) => condition !== undefined), {
+    message: 'target needs at least one condition; leave it out to match every target'
+  })
+  .refine(
+    ({ minLevel, maxLevel }) =>
+      minLevel === undefined || maxLevel === undefined || minLevel <= maxLevel,
+    { path: ['minLevel'], message: 'minLevel must not be above maxLevel' }
+  );
 
 export const FieldPolicySchema = z
   .object({
@@ -39,6 +58,7 @@ export const FieldPolicySchema = z
     role: z.union([EmployeeRoleSchema, z.literal('*')]).optional(),
     action: z.union([AccessActionSchema, z.literal('*')]),
     actorStatuses: z.array(EmployeeStatusSchema).optional(),
+    target: TargetConditionsSchema.optional(),
     precedence: z.number().int().optional(),
     allowedFields: z.array(z.string().min(1)).optional(),
     maskedFields: z.array(z.string().min(1)).optional(),

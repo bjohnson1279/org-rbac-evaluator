@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createFieldMatcher, filterFields, highestPrecedence } from './fields.js';
 import { resolveRelationships } from './org-graph.js';
+import { matchTarget } from './target-conditions.js';
 import type {
   AccessDecision,
   AuditEntry,
@@ -114,6 +115,7 @@ function evaluateRuleMatch(
   rule: FieldPolicy,
   relationships: readonly ResolvedRelationship[],
   actor: EmployeeNode,
+  target: EmployeeNode,
   action: EvaluateAccessInput['action']
 ): RuleMatchResult {
   if (rule.relationship !== '*' && !relationships.includes(rule.relationship)) {
@@ -152,9 +154,17 @@ function evaluateRuleMatch(
     };
   }
 
+  const targetMatch = matchTarget(rule.target, target, rule.effect);
+  if (!targetMatch.matched) {
+    return {
+      matched: false,
+      reason: `Skipped rule '${rule.id}': ${targetMatch.detail}.`
+    };
+  }
+
   return {
     matched: true,
-    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'${isFieldDeny(rule) ? `, fields=[${rule.deniedFields?.join(', ')}]` : ''}.`
+    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'${isFieldDeny(rule) ? `, fields=[${rule.deniedFields?.join(', ')}]` : ''}${targetMatch.detail ? `; applied as a precaution because ${targetMatch.detail}` : ''}.`
   };
 }
 
@@ -221,7 +231,13 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
   const matchedDenies: FieldPolicy[] = [];
 
   for (const rule of input.policy.rules) {
-    const match = evaluateRuleMatch(rule, resolution.relationships, resolution.actor, input.action);
+    const match = evaluateRuleMatch(
+      rule,
+      resolution.relationships,
+      resolution.actor,
+      resolution.target,
+      input.action
+    );
     pushAudit({
       stage: 'RULE_EVALUATION',
       ruleId: rule.id,

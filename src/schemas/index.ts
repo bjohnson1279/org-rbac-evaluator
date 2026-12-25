@@ -42,9 +42,14 @@ export const FieldPolicySchema = z
     precedence: z.number().int().optional(),
     allowedFields: z.array(z.string().min(1)).optional(),
     maskedFields: z.array(z.string().min(1)).optional(),
+    deniedFields: z.array(z.string().min(1)).min(1).optional(),
     reasonCode: ReasonCodeSchema.optional()
   })
-  .strict();
+  .strict()
+  .refine((rule) => rule.effect === 'DENY' || rule.deniedFields === undefined, {
+    path: ['deniedFields'],
+    message: 'deniedFields is only valid on DENY rules; use maskedFields on ALLOW rules'
+  });
 
 export const AccessPolicySchema = z
   .object({
@@ -77,6 +82,20 @@ export const AuditEntrySchema = z
   })
   .strict();
 
+export const FieldRuleSchema = z
+  .object({
+    field: z.string(),
+    precedence: z.number().int().optional()
+  })
+  .strict();
+
+export const FieldRulesSchema = z
+  .object({
+    grants: z.array(FieldRuleSchema),
+    masks: z.array(FieldRuleSchema)
+  })
+  .strict();
+
 export const AccessDecisionSchema = z
   .object({
     decisionId: z.string().length(64),
@@ -85,6 +104,7 @@ export const AccessDecisionSchema = z
     reasonCode: ReasonCodeSchema,
     visibleFields: z.array(z.string()),
     maskedFields: z.array(z.string()),
+    fieldRules: FieldRulesSchema,
     auditTrail: z.array(AuditEntrySchema)
   })
   .strict();

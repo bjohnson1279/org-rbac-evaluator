@@ -152,8 +152,14 @@ describe('masking covers nested and differently cased fields', () => {
     });
   });
 
-  it('hides a field listed as both visible and masked', () => {
-    const decision = { allowed: true, visibleFields: ['ssn'], maskedFields: ['SSN'] };
+  it('hides a field granted and masked at the same precedence', () => {
+    const decision = {
+      allowed: true,
+      fieldRules: {
+        grants: [{ field: 'ssn', precedence: 1 }],
+        masks: [{ field: 'SSN', precedence: 1 }]
+      }
+    };
 
     expect(redactRecord({ record: { ssn: '1' }, decision, mode: 'omit' })).toEqual({});
   });

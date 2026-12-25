@@ -57,7 +57,7 @@ describe('API inject() tests', () => {
     expect(res.json()).toEqual({
       status: 'ok',
       service: 'org-rbac-evaluator',
-      version: '1.0.0'
+      version: '2.0.0'
     });
   });
 
@@ -71,7 +71,7 @@ describe('API inject() tests', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.allowed).toBe(true);
-    expect(body.resolvedRelationship).toBe('DIRECT_MANAGER');
+    expect(body.resolvedRelationships).toEqual(['DIRECT_MANAGER']);
     expect(body.reasonCode).toBe('DIRECT_REPORT_GRANT');
     expect(body.visibleFields).toEqual(['employeeId', 'ptoBalance']);
     expect(body.maskedFields).toContain('ssn');

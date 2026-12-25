@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   evaluateAccess,
   redactRecord,
-  resolveRelationship,
+  resolveRelationships,
   type AccessPolicy,
   type EmployeeNode,
   type FieldPolicy
@@ -179,22 +179,22 @@ describe('ALLOW rule without allowedFields', () => {
 });
 
 describe('managerId cycles do not grant manager relationships', () => {
-  const relationship = (chart: EmployeeNode[], actorId: string, targetId: string) =>
-    resolveRelationship(chart, actorId, targetId).relationship;
+  const relationships = (chart: EmployeeNode[], actorId: string, targetId: string) =>
+    resolveRelationships(chart, actorId, targetId).relationships;
 
   it('rejects skip-level and direct links that are part of the cycle', () => {
     const chart = [node('ceo', 'ic'), node('mgr', 'ceo'), node('ic', 'mgr')];
 
-    expect(relationship(chart, 'ic', 'mgr')).toBe('NONE');
-    expect(relationship(chart, 'mgr', 'ic')).toBe('NONE');
+    expect(relationships(chart, 'ic', 'mgr')).toEqual(['NONE']);
+    expect(relationships(chart, 'mgr', 'ic')).toEqual(['NONE']);
   });
 
   it('keeps links below the cycle and rejects managers reached through it', () => {
     const chart = [node('a', 'b'), node('b', 'a'), node('mgr', 'a'), node('ic', 'mgr')];
 
-    expect(relationship(chart, 'mgr', 'ic')).toBe('DIRECT_MANAGER');
-    expect(relationship(chart, 'a', 'ic')).toBe('SKIP_LEVEL_MANAGER');
-    expect(relationship(chart, 'b', 'ic')).toBe('NONE');
+    expect(relationships(chart, 'mgr', 'ic')).toEqual(['DIRECT_MANAGER']);
+    expect(relationships(chart, 'a', 'ic')).toEqual(['SKIP_LEVEL_MANAGER']);
+    expect(relationships(chart, 'b', 'ic')).toEqual(['NONE']);
   });
 });
 

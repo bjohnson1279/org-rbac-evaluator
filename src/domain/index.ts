@@ -1,5 +1,5 @@
 export { evaluateAccess, redactRecord } from './engine.js';
-export { resolveRelationship } from './org-graph.js';
+export { resolveRelationships } from './org-graph.js';
 export type { RelationshipResolution } from './org-graph.js';
 export {
   ACCESS_ACTIONS,

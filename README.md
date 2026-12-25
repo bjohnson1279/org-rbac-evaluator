@@ -28,11 +28,17 @@ flowchart LR
   Evaluator --> Lambda
 ```
 
-### Relationship Precedence & Cycle Safety
+### Relationships & Cycle Safety
 
-`resolveRelationship()` evaluates the actor-to-target relationship deterministically in strict precedence order:
+An actor can hold several relationships to a target at once. `resolveRelationships()` returns all of them, closest first, and the decision reports them in `resolvedRelationships`:
 
-`SELF` > `DIRECT_MANAGER` > `DOTTED_LINE_MANAGER` > `SKIP_LEVEL_MANAGER` > `DEPT_HRBP` > `PEER` > `NONE`
+`DIRECT_MANAGER`, `DOTTED_LINE_MANAGER`, `SKIP_LEVEL_MANAGER`, `DEPT_HRBP`
+
+- A rule applies when the actor holds its `relationship`, whatever else they hold. An HRBP who is also a dotted-line manager gets both sets of `ALLOW` rules and is bound by both sets of `DENY` rules.
+- Fields granted through any relationship are combined. A policy mask on any matched `ALLOW` rule still wins, even over a grant from another relationship.
+- `SELF` is always the only relationship, so an HRBP or manager gains no extra rights over their own record.
+- `PEER` (same manager or department) applies only when none of the above do, and `NONE` only when `PEER` doesn't either. A `PEER` rule therefore never reaches a manager who shares the target's department.
+- When a rule sets no `reasonCode`, the default comes from the rule's own relationship. A `*` rule uses the closest one.
 
 Circular `managerId` chains (e.g., `A -> B -> A`) are detected via visited-set traversal, halted safely without stack overflow, and recorded in `auditTrail` under `stage: "CYCLE_DETECTION"`. Links inside a cycle never grant `DIRECT_MANAGER` or `SKIP_LEVEL_MANAGER`, and neither do managers reached through one. Links below the cycle still count.
 
@@ -109,7 +115,7 @@ Matched `DENY` rules always override matched `ALLOW` rules at the same or lower 
 {
   "decisionId": "5a8f9b7e1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f",
   "allowed": true,
-  "resolvedRelationship": "DIRECT_MANAGER",
+  "resolvedRelationships": ["DIRECT_MANAGER"],
   "reasonCode": "DIRECT_REPORT_GRANT",
   "visibleFields": ["employeeId", "ptoBalance"],
   "maskedFields": ["bankAccount", "baseSalary", "ssn"],
@@ -147,6 +153,12 @@ Matched `DENY` rules always override matched `ALLOW` rules at the same or lower 
   ]
 }
 ```
+
+## Upgrading from 1.x to 2.0
+
+- `resolvedRelationship` in the decision is now `resolvedRelationships`, a list that is never empty. `resolveRelationship()` is now `resolveRelationships()` and returns `relationships`. The endpoint path is still `/v1/access/evaluate`.
+- Actors who hold several relationships now match rules for all of them, so they can gain access or be denied where they weren't before. Check policies for `DEPT_HRBP` rules that also reach managers, and for `maskedFields` on manager rules that hide fields your HRBP rules grant.
+- Access now fails closed as described in [Fail-Closed Defaults](#fail-closed-defaults) and [Field Paths](#field-paths). `ALLOW` rules need `allowedFields` to show fields, and need `actorStatuses` to include `TERMINATED` to cover former employees.
 
 ## Four Deployment Targets
 

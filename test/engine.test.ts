@@ -211,7 +211,7 @@ describe('org-rbac-evaluator domain engine', () => {
     });
 
     expect(readDecision.allowed).toBe(true);
-    expect(readDecision.resolvedRelationship).toBe('SELF');
+    expect(readDecision.resolvedRelationships).toEqual(['SELF']);
     expect(readDecision.reasonCode).toBe('SELF_ACCESS');
     expect(readDecision.visibleFields).toEqual(['employeeId', 'name', 'ptoBalance']);
     expect(readDecision.maskedFields).toContain('ssn');
@@ -225,7 +225,7 @@ describe('org-rbac-evaluator domain engine', () => {
       action: 'EDIT_JOB_INFO'
     });
     expect(editDecision.allowed).toBe(false);
-    expect(editDecision.resolvedRelationship).toBe('SELF');
+    expect(editDecision.resolvedRelationships).toEqual(['SELF']);
     expect(editDecision.reasonCode).toBe('EXPLICIT_DENY_OVERRIDE');
 
     const terminateDecision = evaluateAccess({
@@ -236,7 +236,7 @@ describe('org-rbac-evaluator domain engine', () => {
       action: 'TERMINATE'
     });
     expect(terminateDecision.allowed).toBe(false);
-    expect(terminateDecision.resolvedRelationship).toBe('SELF');
+    expect(terminateDecision.resolvedRelationships).toEqual(['SELF']);
     expect(terminateDecision.reasonCode).toBe('EXPLICIT_DENY_OVERRIDE');
   });
 
@@ -250,7 +250,7 @@ describe('org-rbac-evaluator domain engine', () => {
       requestedFields: ['employeeId', 'ptoBalance', 'ssn']
     });
     expect(directPto.allowed).toBe(true);
-    expect(directPto.resolvedRelationship).toBe('DIRECT_MANAGER');
+    expect(directPto.resolvedRelationships).toEqual(['DIRECT_MANAGER']);
     expect(directPto.reasonCode).toBe('DIRECT_REPORT_GRANT');
     expect(directPto.visibleFields).toEqual(['employeeId', 'ptoBalance']);
     expect(directPto.maskedFields).toContain('ssn');
@@ -264,7 +264,7 @@ describe('org-rbac-evaluator domain engine', () => {
       requestedFields: ['ssn']
     });
     expect(directSsn.allowed).toBe(false);
-    expect(directSsn.resolvedRelationship).toBe('DIRECT_MANAGER');
+    expect(directSsn.resolvedRelationships).toEqual(['DIRECT_MANAGER']);
     expect(directSsn.reasonCode).toBe('EXPLICIT_DENY_OVERRIDE');
 
     const skipRead = evaluateAccess({
@@ -276,7 +276,7 @@ describe('org-rbac-evaluator domain engine', () => {
       requestedFields: ['employeeId', 'name', 'departmentId', 'baseSalary']
     });
     expect(skipRead.allowed).toBe(true);
-    expect(skipRead.resolvedRelationship).toBe('SKIP_LEVEL_MANAGER');
+    expect(skipRead.resolvedRelationships).toEqual(['SKIP_LEVEL_MANAGER']);
     expect(skipRead.reasonCode).toBe('SKIP_LEVEL_GRANT');
     expect(skipRead.visibleFields).toEqual(['departmentId', 'employeeId', 'name']);
     expect(skipRead.maskedFields).toContain('baseSalary');
@@ -289,7 +289,7 @@ describe('org-rbac-evaluator domain engine', () => {
       action: 'APPROVE_TIME_OFF'
     });
     expect(skipApprove.allowed).toBe(false);
-    expect(skipApprove.resolvedRelationship).toBe('SKIP_LEVEL_MANAGER');
+    expect(skipApprove.resolvedRelationships).toEqual(['SKIP_LEVEL_MANAGER']);
     expect(skipApprove.reasonCode).toBe('NO_MATCHING_POLICY');
   });
 
@@ -303,7 +303,7 @@ describe('org-rbac-evaluator domain engine', () => {
       requestedFields: ['employeeId', 'ptoBalance', 'baseSalary']
     });
     expect(approveDecision.allowed).toBe(true);
-    expect(approveDecision.resolvedRelationship).toBe('DOTTED_LINE_MANAGER');
+    expect(approveDecision.resolvedRelationships).toEqual(['DOTTED_LINE_MANAGER']);
     expect(approveDecision.reasonCode).toBe('DOTTED_LINE_GRANT');
     expect(approveDecision.visibleFields).toEqual(['employeeId', 'ptoBalance']);
     expect(approveDecision.maskedFields).toContain('baseSalary');
@@ -316,7 +316,7 @@ describe('org-rbac-evaluator domain engine', () => {
       action: 'READ_COMPENSATION'
     });
     expect(compDecision.allowed).toBe(false);
-    expect(compDecision.resolvedRelationship).toBe('DOTTED_LINE_MANAGER');
+    expect(compDecision.resolvedRelationships).toEqual(['DOTTED_LINE_MANAGER']);
     expect(compDecision.reasonCode).toBe('NO_MATCHING_POLICY');
   });
 
@@ -330,7 +330,7 @@ describe('org-rbac-evaluator domain engine', () => {
       requestedFields: ['employeeId', 'departmentId', 'baseSalary', 'ssn']
     });
     expect(engComp.allowed).toBe(true);
-    expect(engComp.resolvedRelationship).toBe('DEPT_HRBP');
+    expect(engComp.resolvedRelationships).toEqual(['DEPT_HRBP']);
     expect(engComp.reasonCode).toBe('HRBP_DEPARTMENT_SCOPE');
     expect(engComp.visibleFields).toEqual(['baseSalary', 'departmentId', 'employeeId']);
     expect(engComp.maskedFields).toContain('ssn');
@@ -344,7 +344,7 @@ describe('org-rbac-evaluator domain engine', () => {
       requestedFields: ['employeeId', 'baseSalary']
     });
     expect(salesComp.allowed).toBe(false);
-    expect(salesComp.resolvedRelationship).toBe('PEER');
+    expect(salesComp.resolvedRelationships).toEqual(['PEER']);
     expect(salesComp.reasonCode).toBe('NO_MATCHING_POLICY');
   });
 
@@ -359,7 +359,7 @@ describe('org-rbac-evaluator domain engine', () => {
     });
 
     expect(decision.allowed).toBe(false);
-    expect(decision.resolvedRelationship).toBe('DEPT_HRBP');
+    expect(decision.resolvedRelationships).toEqual(['DEPT_HRBP']);
     expect(decision.reasonCode).toBe('EXPLICIT_DENY_OVERRIDE');
     expect(decision.visibleFields).toEqual([]);
     expect(decision.maskedFields).toContain('baseSalary');
@@ -407,7 +407,7 @@ describe('org-rbac-evaluator domain engine', () => {
     });
 
     expect(decision.allowed).toBe(false);
-    expect(decision.resolvedRelationship).toBe('NONE');
+    expect(decision.resolvedRelationships).toEqual(['NONE']);
     const cycleEntry = decision.auditTrail.find((e) => e.stage === 'CYCLE_DETECTION');
     expect(cycleEntry).toBeDefined();
     expect(cycleEntry?.matched).toBe(true);

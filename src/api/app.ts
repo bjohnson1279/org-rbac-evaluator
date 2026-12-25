@@ -20,6 +20,21 @@ export interface BuildAppOptions {
   enableDocs?: boolean;
 }
 
+const MAX_REPORTED_VALIDATION_ERRORS = 100;
+
+// Zod reports one issue per invalid array element, so a 1 MB body can yield over a million issues.
+// Fastify joins every issue into the error message, so trim the list before it gets there.
+const boundedValidatorCompiler: typeof validatorCompiler = (route) => {
+  const validate = validatorCompiler(route);
+  return (data) => {
+    const result = validate(data);
+    if (typeof result === 'object' && 'error' in result && Array.isArray(result.error)) {
+      return { error: result.error.slice(0, MAX_REPORTED_VALIDATION_ERRORS) as unknown as Error };
+    }
+    return result;
+  };
+};
+
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const enableDocs = options.enableDocs ?? process.env.ENABLE_DOCS !== 'false';
 
@@ -27,7 +42,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     logger: options.logger ?? false
   });
 
-  app.setValidatorCompiler(validatorCompiler);
+  app.setValidatorCompiler(boundedValidatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
   if (enableDocs) {

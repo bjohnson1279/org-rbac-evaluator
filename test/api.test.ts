@@ -99,6 +99,18 @@ describe('API inject() tests', () => {
     expect(body.errors.length).toBeGreaterThan(0);
   });
 
+  it('10c-2. caps reported validation errors for a body full of invalid elements', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/access/evaluate',
+      payload: { ...validPayload, requestedFields: Array(5000).fill(1) }
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().errors).toHaveLength(100);
+    expect(res.payload.length).toBeLessThan(50_000);
+  });
+
   it('10d. GET /docs/json serves OpenAPI 3.1.0 specification when enableDocs is true', async () => {
     const res = await app.inject({
       method: 'GET',

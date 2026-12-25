@@ -74,6 +74,21 @@ export interface EmployeeNode {
   roles: EmployeeRole[];
   hrbpDepartments?: string[];
   status?: EmployeeStatus;
+  /** Seniority as a number, higher being more senior. */
+  level?: number;
+}
+
+/** Limits a rule to some targets. Every condition that is set must hold. */
+export interface TargetConditions {
+  /** The target holds at least one of these roles. */
+  roles?: EmployeeRole[];
+  /** A target without a status counts as `ACTIVE`. */
+  statuses?: EmployeeStatus[];
+  locationIds?: string[];
+  /** Lowest level the rule applies to, inclusive. */
+  minLevel?: number;
+  /** Highest level the rule applies to, inclusive. */
+  maxLevel?: number;
 }
 
 export interface FieldPolicy {
@@ -84,6 +99,7 @@ export interface FieldPolicy {
   role?: EmployeeRole | '*';
   action: AccessAction | '*';
   actorStatuses?: EmployeeStatus[];
+  target?: TargetConditions;
   precedence?: number;
   allowedFields?: string[];
   /** Hides these fields from grants at the same or lower precedence. */

@@ -26,5 +26,6 @@ export type {
   PolicyEffect,
   ReasonCode,
   RedactRecordInput,
-  ResolvedRelationship
+  ResolvedRelationship,
+  TargetConditions
 } from './types.js';

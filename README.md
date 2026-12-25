@@ -82,6 +82,44 @@ To hide a field from someone whatever those rules grant, add a higher `DENY` wit
 
 The decision lists the grants and masks it used in `fieldRules`, and `redactRecord()` applies them at every depth. If you redact records yourself, use `fieldRules` for nested values: `visibleFields` and `maskedFields` can't express a mask that applies under one object but not another. A mask without a `precedence` outranks every grant.
 
+### Target Conditions
+
+`relationship`, `role` and `actorStatuses` describe the actor. Add `target` to a rule to limit which employees it applies to:
+
+| Condition | Holds when the target |
+| --- | --- |
+| `roles` | has at least one of these roles |
+| `statuses` | has one of these statuses (no `status` counts as `ACTIVE`) |
+| `locationIds` | has one of these `locationId` values |
+| `minLevel`, `maxLevel` | has a `level` within these limits, inclusive |
+
+Every condition that is set must hold. `level` is an optional integer on each employee, higher being more senior, so map your own grades to numbers.
+
+This policy lets an HRBP read pay in their department, except for employees at level 9 and up:
+
+```json
+[
+  {
+    "id": "hrbp-read-pay",
+    "effect": "ALLOW",
+    "relationship": "DEPT_HRBP",
+    "action": "READ_COMPENSATION",
+    "precedence": 20,
+    "allowedFields": ["baseSalary"]
+  },
+  {
+    "id": "hrbp-no-executive-pay",
+    "effect": "DENY",
+    "relationship": "DEPT_HRBP",
+    "action": "READ_COMPENSATION",
+    "precedence": 50,
+    "target": { "minLevel": 9 }
+  }
+]
+```
+
+When the target has no `level`, a rule with a level condition fails closed: an `ALLOW` is skipped and a `DENY` applies. Send `level` for every employee before you add a level `DENY`, or it blocks everyone without one. `maskedFields` on a skipped `ALLOW` don't apply either, so use a `DENY` with `deniedFields` for fields that must stay hidden.
+
 ### Fail-Closed Defaults
 
 - An `ALLOW` rule without `allowedFields` grants the action but no fields. Use `["*"]` to grant every unmasked field.

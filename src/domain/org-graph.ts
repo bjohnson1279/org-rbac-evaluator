@@ -63,37 +63,34 @@ export function resolveRelationship(
   // never infinite-loop and always emit a clear audit entry.
   const visited = new Set<string>([target.employeeId]);
   const path: string[] = [target.employeeId];
-  const skipLevelManagers = new Set<string>();
   let cycleDetected = false;
   let cyclePath: string[] | undefined;
+  // Managers reached through a cycle are untrusted: any link in the loop may be the wrong one.
+  let trustedManagers: string[] | undefined;
 
   let current: EmployeeNode | undefined = target;
-  let depth = 0;
 
   while (current?.managerId) {
     const nextManagerId = current.managerId;
-    depth += 1;
 
     if (visited.has(nextManagerId)) {
       cycleDetected = true;
       cyclePath = [...path, nextManagerId];
+      trustedManagers = path.slice(1, path.indexOf(nextManagerId) + 1);
       auditEntries.push({
         stage: 'CYCLE_DETECTION',
         matched: true,
-        reason: `Cycle detected in managerId chain: ${cyclePath.join(' -> ')}. Traversal halted safely.`
+        reason: `Cycle detected in managerId chain: ${cyclePath.join(' -> ')}. Traversal halted safely; managers reached through the cycle are ignored.`
       });
       break;
     }
 
     visited.add(nextManagerId);
     path.push(nextManagerId);
-
-    if (depth >= 2) {
-      skipLevelManagers.add(nextManagerId);
-    }
-
     current = nodeMap.get(nextManagerId);
   }
+
+  const [directManagerId, ...skipLevelManagerIds] = trustedManagers ?? path.slice(1);
 
   // Apply deterministic precedence order
   if (actorId === targetId) {
@@ -112,7 +109,7 @@ export function resolveRelationship(
     };
   }
 
-  if (target.managerId === actorId) {
+  if (directManagerId === actorId) {
     auditEntries.push({
       stage: 'GRAPH_RESOLUTION',
       matched: true,
@@ -144,7 +141,7 @@ export function resolveRelationship(
     };
   }
 
-  if (skipLevelManagers.has(actorId)) {
+  if (skipLevelManagerIds.includes(actorId)) {
     auditEntries.push({
       stage: 'GRAPH_RESOLUTION',
       matched: true,

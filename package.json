@@ -1,6 +1,6 @@
 {
   "name": "org-rbac-evaluator",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Pure, zero-I/O deterministic TypeScript engine for HRIS relationship-based access control (ReBAC) and field-level masking.",
   "type": "module",
   "main": "./dist/domain/index.js",

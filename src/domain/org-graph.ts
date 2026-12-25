@@ -1,7 +1,8 @@
 import type { AuditEntry, EmployeeNode, ResolvedRelationship } from './types.js';
 
 export interface RelationshipResolution {
-  relationship: ResolvedRelationship;
+  /** Every relationship the actor holds, closest first. Never empty: `['NONE']` when there is none. */
+  relationships: [ResolvedRelationship, ...ResolvedRelationship[]];
   actor?: EmployeeNode;
   target?: EmployeeNode;
   cycleDetected: boolean;
@@ -12,10 +13,14 @@ export interface RelationshipResolution {
 /**
  * Pure, cycle-safe relationship resolver for HRIS org charts.
  *
- * Deterministic precedence:
- * SELF > DIRECT_MANAGER > DOTTED_LINE_MANAGER > SKIP_LEVEL_MANAGER > DEPT_HRBP > PEER > NONE
+ * Returns every relationship that holds, in this order:
+ * DIRECT_MANAGER, DOTTED_LINE_MANAGER, SKIP_LEVEL_MANAGER, DEPT_HRBP.
+ *
+ * SELF is always returned alone, so no one gains manager or HRBP rights over their own record.
+ * PEER and NONE are fallbacks for when nothing above applies, so a PEER rule never reaches
+ * a manager or HRBP who happens to share the target's department.
  */
-export function resolveRelationship(
+export function resolveRelationships(
   orgChart: readonly EmployeeNode[],
   actorId: string,
   targetId: string
@@ -36,7 +41,7 @@ export function resolveRelationship(
       reason: `Actor '${actorId}' not found in orgChart; resolved relationship to NONE.`
     });
     return {
-      relationship: 'NONE',
+      relationships: ['NONE'],
       actor: undefined,
       target,
       cycleDetected: false,
@@ -51,7 +56,7 @@ export function resolveRelationship(
       reason: `Target '${targetId}' not found in orgChart; resolved relationship to NONE.`
     });
     return {
-      relationship: 'NONE',
+      relationships: ['NONE'],
       actor,
       target: undefined,
       cycleDetected: false,
@@ -92,122 +97,70 @@ export function resolveRelationship(
 
   const [directManagerId, ...skipLevelManagerIds] = trustedManagers ?? path.slice(1);
 
-  // Apply deterministic precedence order
+  const resolved: ResolvedRelationship[] = [];
+  const addRelationship = (relationship: ResolvedRelationship, explanation: string): void => {
+    resolved.push(relationship);
+    auditEntries.push({
+      stage: 'GRAPH_RESOLUTION',
+      matched: relationship !== 'NONE',
+      reason: `${explanation}; resolved relationship to ${relationship}.`
+    });
+  };
+
   if (actorId === targetId) {
-    auditEntries.push({
-      stage: 'GRAPH_RESOLUTION',
-      matched: true,
-      reason: `Actor '${actorId}' matches target '${targetId}'; resolved relationship to SELF.`
-    });
-    return {
-      relationship: 'SELF',
-      actor,
-      target,
-      cycleDetected,
-      cyclePath,
-      auditEntries
-    };
+    addRelationship('SELF', `Actor '${actorId}' matches target '${targetId}'`);
+  } else {
+    if (directManagerId === actorId) {
+      addRelationship(
+        'DIRECT_MANAGER',
+        `Actor '${actorId}' is the direct managerId of '${targetId}'`
+      );
+    }
+    if (target.dottedLineManagerIds?.includes(actorId)) {
+      addRelationship(
+        'DOTTED_LINE_MANAGER',
+        `Actor '${actorId}' is in dottedLineManagerIds of '${targetId}'`
+      );
+    }
+    if (skipLevelManagerIds.includes(actorId)) {
+      addRelationship(
+        'SKIP_LEVEL_MANAGER',
+        `Actor '${actorId}' is an ancestor (depth >= 2) in '${targetId}' management chain`
+      );
+    }
+    if (
+      actor.roles.includes('DEPT_HRBP') &&
+      actor.hrbpDepartments?.includes(target.departmentId)
+    ) {
+      addRelationship(
+        'DEPT_HRBP',
+        `Actor '${actorId}' has DEPT_HRBP role scoped to target department '${target.departmentId}'`
+      );
+    }
   }
 
-  if (directManagerId === actorId) {
-    auditEntries.push({
-      stage: 'GRAPH_RESOLUTION',
-      matched: true,
-      reason: `Actor '${actorId}' is the direct managerId of '${targetId}'; resolved relationship to DIRECT_MANAGER.`
-    });
-    return {
-      relationship: 'DIRECT_MANAGER',
-      actor,
-      target,
-      cycleDetected,
-      cyclePath,
-      auditEntries
-    };
+  if (resolved.length === 0) {
+    if (actor.managerId && actor.managerId === target.managerId) {
+      addRelationship(
+        'PEER',
+        `Actor '${actorId}' and target '${targetId}' share manager '${actor.managerId}'`
+      );
+    } else if (actor.departmentId === target.departmentId) {
+      addRelationship(
+        'PEER',
+        `Actor '${actorId}' and target '${targetId}' share department '${actor.departmentId}'`
+      );
+    } else {
+      addRelationship(
+        'NONE',
+        `No hierarchical, HRBP, or peer relationship between '${actorId}' and '${targetId}'`
+      );
+    }
   }
 
-  if (target.dottedLineManagerIds?.includes(actorId)) {
-    auditEntries.push({
-      stage: 'GRAPH_RESOLUTION',
-      matched: true,
-      reason: `Actor '${actorId}' is in dottedLineManagerIds of '${targetId}'; resolved relationship to DOTTED_LINE_MANAGER.`
-    });
-    return {
-      relationship: 'DOTTED_LINE_MANAGER',
-      actor,
-      target,
-      cycleDetected,
-      cyclePath,
-      auditEntries
-    };
-  }
-
-  if (skipLevelManagerIds.includes(actorId)) {
-    auditEntries.push({
-      stage: 'GRAPH_RESOLUTION',
-      matched: true,
-      reason: `Actor '${actorId}' is an ancestor (depth >= 2) in '${targetId}' management chain; resolved relationship to SKIP_LEVEL_MANAGER.`
-    });
-    return {
-      relationship: 'SKIP_LEVEL_MANAGER',
-      actor,
-      target,
-      cycleDetected,
-      cyclePath,
-      auditEntries
-    };
-  }
-
-  if (
-    actor.roles.includes('DEPT_HRBP') &&
-    Boolean(actor.hrbpDepartments?.includes(target.departmentId))
-  ) {
-    auditEntries.push({
-      stage: 'GRAPH_RESOLUTION',
-      matched: true,
-      reason: `Actor '${actorId}' has DEPT_HRBP role scoped to target department '${target.departmentId}'; resolved relationship to DEPT_HRBP.`
-    });
-    return {
-      relationship: 'DEPT_HRBP',
-      actor,
-      target,
-      cycleDetected,
-      cyclePath,
-      auditEntries
-    };
-  }
-
-  const sharesManager =
-    Boolean(actor.managerId) &&
-    Boolean(target.managerId) &&
-    actor.managerId === target.managerId;
-  const sharesDepartment = actor.departmentId === target.departmentId;
-
-  if (sharesManager || sharesDepartment) {
-    auditEntries.push({
-      stage: 'GRAPH_RESOLUTION',
-      matched: true,
-      reason: sharesManager
-        ? `Actor '${actorId}' and target '${targetId}' share manager '${actor.managerId}'; resolved relationship to PEER.`
-        : `Actor '${actorId}' and target '${targetId}' share department '${actor.departmentId}'; resolved relationship to PEER.`
-    });
-    return {
-      relationship: 'PEER',
-      actor,
-      target,
-      cycleDetected,
-      cyclePath,
-      auditEntries
-    };
-  }
-
-  auditEntries.push({
-    stage: 'GRAPH_RESOLUTION',
-    matched: false,
-    reason: `No hierarchical, HRBP, or peer relationship between '${actorId}' and '${targetId}'; resolved relationship to NONE.`
-  });
-
+  const [closest = 'NONE', ...others] = resolved;
   return {
-    relationship: 'NONE',
+    relationships: [closest, ...others],
     actor,
     target,
     cycleDetected,

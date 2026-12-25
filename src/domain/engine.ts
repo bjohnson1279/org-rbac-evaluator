@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { filterFields, isFieldGranted, isFieldMasked } from './fields.js';
-import { resolveRelationship } from './org-graph.js';
+import { resolveRelationships } from './org-graph.js';
 import type {
   AccessDecision,
   AuditEntry,
@@ -70,14 +70,14 @@ interface RuleMatchResult {
 
 function evaluateRuleMatch(
   rule: FieldPolicy,
-  relationship: ResolvedRelationship,
+  relationships: readonly ResolvedRelationship[],
   actor: EmployeeNode,
   action: EvaluateAccessInput['action']
 ): RuleMatchResult {
-  if (rule.relationship !== '*' && rule.relationship !== relationship) {
+  if (rule.relationship !== '*' && !relationships.includes(rule.relationship)) {
     return {
       matched: false,
-      reason: `Skipped rule '${rule.id}': relationship '${relationship}' does not match required '${rule.relationship}'.`
+      reason: `Skipped rule '${rule.id}': actor relationships [${relationships.join(', ')}] do not include required '${rule.relationship}'.`
     };
   }
 
@@ -112,7 +112,7 @@ function evaluateRuleMatch(
 
   return {
     matched: true,
-    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${relationship}', action='${action}'.`
+    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'.`
   };
 }
 
@@ -126,7 +126,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     auditTrail.push({ step: auditTrail.length + 1, ...entry });
   };
 
-  const resolution = resolveRelationship(input.orgChart, input.actorId, input.targetId);
+  const resolution = resolveRelationships(input.orgChart, input.actorId, input.targetId);
   for (const entry of resolution.auditEntries) {
     pushAudit(entry);
   }
@@ -145,7 +145,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     return {
       decisionId,
       allowed: false,
-      resolvedRelationship: 'NONE',
+      resolvedRelationships: ['NONE'],
       reasonCode: 'ACTOR_NOT_FOUND',
       visibleFields: [],
       maskedFields,
@@ -164,7 +164,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     return {
       decisionId,
       allowed: false,
-      resolvedRelationship: 'NONE',
+      resolvedRelationships: ['NONE'],
       reasonCode: 'TARGET_NOT_FOUND',
       visibleFields: [],
       maskedFields,
@@ -176,7 +176,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
   const matchedDenies: FieldPolicy[] = [];
 
   for (const rule of input.policy.rules) {
-    const match = evaluateRuleMatch(rule, resolution.relationship, resolution.actor, input.action);
+    const match = evaluateRuleMatch(rule, resolution.relationships, resolution.actor, input.action);
     pushAudit({
       stage: 'RULE_EVALUATION',
       ruleId: rule.id,
@@ -231,7 +231,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     return {
       decisionId,
       allowed: false,
-      resolvedRelationship: resolution.relationship,
+      resolvedRelationships: resolution.relationships,
       reasonCode,
       visibleFields: [],
       maskedFields,
@@ -245,12 +245,12 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       stage: 'FINAL_DECISION',
       effect: 'DENY',
       matched: false,
-      reason: `Access denied by default: no matching ALLOW rule for relationship='${resolution.relationship}', action='${input.action}'.`
+      reason: `Access denied by default: no matching ALLOW rule for relationships [${resolution.relationships.join(', ')}], action='${input.action}'.`
     });
     return {
       decisionId,
       allowed: false,
-      resolvedRelationship: resolution.relationship,
+      resolvedRelationships: resolution.relationships,
       reasonCode: 'NO_MATCHING_POLICY',
       visibleFields: [],
       maskedFields,
@@ -313,7 +313,9 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
   } else if (topAllow.reasonCode) {
     reasonCode = topAllow.reasonCode;
   } else {
-    reasonCode = defaultAllowReasonCode(resolution.relationship);
+    reasonCode = defaultAllowReasonCode(
+      topAllow.relationship === '*' ? resolution.relationships[0] : topAllow.relationship
+    );
   }
 
   pushAudit({
@@ -327,7 +329,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
   return {
     decisionId,
     allowed: true,
-    resolvedRelationship: resolution.relationship,
+    resolvedRelationships: resolution.relationships,
     reasonCode,
     visibleFields,
     maskedFields,

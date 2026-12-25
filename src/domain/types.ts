@@ -109,7 +109,8 @@ export interface AuditEntry {
 export interface AccessDecision {
   decisionId: string;
   allowed: boolean;
-  resolvedRelationship: ResolvedRelationship;
+  /** Every relationship the actor holds to the target, closest first; `['NONE']` when there is none. */
+  resolvedRelationships: ResolvedRelationship[];
   reasonCode: ReasonCode;
   visibleFields: string[];
   maskedFields: string[];

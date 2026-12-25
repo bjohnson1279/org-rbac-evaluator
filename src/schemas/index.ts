@@ -81,7 +81,7 @@ export const AccessDecisionSchema = z
   .object({
     decisionId: z.string().length(64),
     allowed: z.boolean(),
-    resolvedRelationship: ResolvedRelationshipSchema,
+    resolvedRelationships: z.array(ResolvedRelationshipSchema).min(1),
     reasonCode: ReasonCodeSchema,
     visibleFields: z.array(z.string()),
     maskedFields: z.array(z.string()),

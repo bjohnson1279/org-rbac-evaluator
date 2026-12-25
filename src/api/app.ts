@@ -60,7 +60,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           title: 'org-rbac-evaluator API',
           description:
             'Pure, zero-I/O deterministic HRIS relationship-based access control (ReBAC) and field-level masking engine.',
-          version: '1.0.0'
+          version: '2.0.0'
         }
       },
       transform: jsonSchemaTransform
@@ -121,7 +121,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       async () => ({
         status: 'ok' as const,
         service: 'org-rbac-evaluator',
-        version: '1.0.0'
+        version: '2.0.0'
       })
     );
 

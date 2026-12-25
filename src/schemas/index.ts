@@ -1,0 +1,120 @@
+import { z } from 'zod';
+import {
+  ACCESS_ACTIONS,
+  AUDIT_STAGES,
+  EMPLOYEE_ROLES,
+  EMPLOYEE_STATUSES,
+  POLICY_EFFECTS,
+  REASON_CODES,
+  RESOLVED_RELATIONSHIPS
+} from '../domain/index.js';
+
+export const EmployeeRoleSchema = z.enum(EMPLOYEE_ROLES);
+export const EmployeeStatusSchema = z.enum(EMPLOYEE_STATUSES);
+export const AccessActionSchema = z.enum(ACCESS_ACTIONS);
+export const ResolvedRelationshipSchema = z.enum(RESOLVED_RELATIONSHIPS);
+export const PolicyEffectSchema = z.enum(POLICY_EFFECTS);
+export const ReasonCodeSchema = z.enum(REASON_CODES);
+export const AuditStageSchema = z.enum(AUDIT_STAGES);
+
+export const EmployeeNodeSchema = z
+  .object({
+    employeeId: z.string().min(1),
+    departmentId: z.string().min(1),
+    locationId: z.string().min(1),
+    managerId: z.string().min(1).nullable().optional(),
+    dottedLineManagerIds: z.array(z.string().min(1)).optional(),
+    roles: z.array(EmployeeRoleSchema).min(1),
+    hrbpDepartments: z.array(z.string().min(1)).optional(),
+    status: EmployeeStatusSchema.optional()
+  })
+  .strict();
+
+export const FieldPolicySchema = z
+  .object({
+    id: z.string().min(1),
+    description: z.string().optional(),
+    effect: PolicyEffectSchema,
+    relationship: z.union([ResolvedRelationshipSchema, z.literal('*')]),
+    role: z.union([EmployeeRoleSchema, z.literal('*')]).optional(),
+    action: z.union([AccessActionSchema, z.literal('*')]),
+    actorStatuses: z.array(EmployeeStatusSchema).optional(),
+    precedence: z.number().int().optional(),
+    allowedFields: z.array(z.string().min(1)).optional(),
+    maskedFields: z.array(z.string().min(1)).optional(),
+    reasonCode: ReasonCodeSchema.optional()
+  })
+  .strict();
+
+export const AccessPolicySchema = z
+  .object({
+    policyId: z.string().min(1),
+    version: z.string().min(1),
+    rules: z.array(FieldPolicySchema),
+    defaultMaskedFields: z.array(z.string().min(1)).optional()
+  })
+  .strict();
+
+export const EvaluateAccessRequestSchema = z
+  .object({
+    orgChart: z.array(EmployeeNodeSchema).min(1),
+    policy: AccessPolicySchema,
+    actorId: z.string().min(1),
+    targetId: z.string().min(1),
+    action: AccessActionSchema,
+    requestedFields: z.array(z.string().min(1)).optional()
+  })
+  .strict();
+
+export const AuditEntrySchema = z
+  .object({
+    step: z.number().int().positive(),
+    stage: AuditStageSchema,
+    ruleId: z.string().optional(),
+    effect: PolicyEffectSchema.optional(),
+    matched: z.boolean(),
+    reason: z.string()
+  })
+  .strict();
+
+export const AccessDecisionSchema = z
+  .object({
+    decisionId: z.string().length(64),
+    allowed: z.boolean(),
+    resolvedRelationship: ResolvedRelationshipSchema,
+    reasonCode: ReasonCodeSchema,
+    visibleFields: z.array(z.string()),
+    maskedFields: z.array(z.string()),
+    auditTrail: z.array(AuditEntrySchema)
+  })
+  .strict();
+
+export const HealthResponseSchema = z
+  .object({
+    status: z.literal('ok'),
+    service: z.string(),
+    version: z.string()
+  })
+  .strict();
+
+export const ProblemDetailsSchema = z
+  .object({
+    type: z.string(),
+    title: z.string(),
+    status: z.number().int(),
+    detail: z.string(),
+    instance: z.string().optional(),
+    errors: z
+      .array(
+        z.object({
+          path: z.string(),
+          message: z.string()
+        })
+      )
+      .optional()
+  })
+  .strict();
+
+export type EvaluateAccessRequestDto = z.infer<typeof EvaluateAccessRequestSchema>;
+export type AccessDecisionDto = z.infer<typeof AccessDecisionSchema>;
+export type ProblemDetailsDto = z.infer<typeof ProblemDetailsSchema>;

@@ -1,0 +1,28 @@
+export { evaluateAccess, redactRecord } from './engine.js';
+export { resolveRelationship } from './org-graph.js';
+export type { RelationshipResolution } from './org-graph.js';
+export {
+  ACCESS_ACTIONS,
+  AUDIT_STAGES,
+  EMPLOYEE_ROLES,
+  EMPLOYEE_STATUSES,
+  POLICY_EFFECTS,
+  REASON_CODES,
+  RESOLVED_RELATIONSHIPS
+} from './types.js';
+export type {
+  AccessAction,
+  AccessDecision,
+  AccessPolicy,
+  AuditEntry,
+  AuditStage,
+  EmployeeNode,
+  EmployeeRole,
+  EmployeeStatus,
+  EvaluateAccessInput,
+  FieldPolicy,
+  PolicyEffect,
+  ReasonCode,
+  RedactRecordInput,
+  ResolvedRelationship
+} from './types.js';

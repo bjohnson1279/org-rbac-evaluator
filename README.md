@@ -1,0 +1,184 @@
+# org-rbac-evaluator
+
+Pure, zero-I/O deterministic TypeScript engine for HRIS relationship-based access control (ReBAC) and field-level masking.
+
+## Zero-I/O Boundary
+
+`src/domain/` is strictly isolated from all I/O, HTTP, database, filesystem, and schema-validation dependencies. Only `node:crypto` (for deterministic SHA-256 `decisionId` hashing) and internal `./` domain modules may be imported inside `src/domain/`.
+
+This invariant is enforced automatically by [`test/zero-io-boundary.test.ts`](test/zero-io-boundary.test.ts). Fastify, Swagger, and AWS Lambda packages are declared under `optionalDependencies` so library consumers importing `org-rbac-evaluator` never pull in HTTP or serverless runtime code.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Inputs["Actor + OrgGraph + Policy"] --> Evaluator["Zero-I/O Evaluator\n(src/domain/)"]
+  Evaluator --> Output["AccessDecision + Redacted Record"]
+
+  subgraph Targets["Four Deployment Targets"]
+    Lib["ESM Library\n(org-rbac-evaluator)"]
+    Node["Node HTTP Server\n(src/server.ts)"]
+    Docker["Node 22 Alpine Container\n(Dockerfile)"]
+    Lambda["AWS Lambda Adapter\n(src/lambda.ts)"]
+  end
+
+  Evaluator --> Lib
+  Evaluator --> Node
+  Evaluator --> Docker
+  Evaluator --> Lambda
+```
+
+### Relationship Precedence & Cycle Safety
+
+`resolveRelationship()` evaluates the actor-to-target relationship deterministically in strict precedence order:
+
+`SELF` > `DIRECT_MANAGER` > `DOTTED_LINE_MANAGER` > `SKIP_LEVEL_MANAGER` > `DEPT_HRBP` > `PEER` > `NONE`
+
+Circular `managerId` chains (e.g., `A -> B -> A`) are detected via visited-set traversal, halted safely without stack overflow, and recorded in `auditTrail` under `stage: "CYCLE_DETECTION"`.
+
+### Explicit DENY Override
+
+Matched `DENY` rules always override matched `ALLOW` rules at the same or lower `precedence` value, producing `allowed: false` and `reasonCode: "EXPLICIT_DENY_OVERRIDE"`.
+
+## Sample Request & Response
+
+### `POST /v1/access/evaluate` Request
+
+```json
+{
+  "orgChart": [
+    {
+      "employeeId": "emp-mgr",
+      "departmentId": "engineering",
+      "locationId": "us-sf",
+      "managerId": null,
+      "roles": ["EMPLOYEE", "MANAGER"],
+      "status": "ACTIVE"
+    },
+    {
+      "employeeId": "emp-ic",
+      "departmentId": "engineering",
+      "locationId": "us-sf",
+      "managerId": "emp-mgr",
+      "roles": ["EMPLOYEE"],
+      "status": "ACTIVE"
+    }
+  ],
+  "policy": {
+    "policyId": "hris-core-rebac",
+    "version": "2026.1",
+    "defaultMaskedFields": ["ssn", "bankAccount", "baseSalary"],
+    "rules": [
+      {
+        "id": "direct-mgr-approve-pto",
+        "effect": "ALLOW",
+        "relationship": "DIRECT_MANAGER",
+        "role": "MANAGER",
+        "action": "APPROVE_TIME_OFF",
+        "precedence": 20,
+        "allowedFields": ["employeeId", "ptoBalance"],
+        "maskedFields": ["ssn", "baseSalary", "bankAccount"],
+        "reasonCode": "DIRECT_REPORT_GRANT"
+      }
+    ]
+  },
+  "actorId": "emp-mgr",
+  "targetId": "emp-ic",
+  "action": "APPROVE_TIME_OFF",
+  "requestedFields": ["employeeId", "ptoBalance", "ssn"]
+}
+```
+
+### `200 OK` Response (`AccessDecision`)
+
+```json
+{
+  "decisionId": "5a8f9b7e1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f",
+  "allowed": true,
+  "resolvedRelationship": "DIRECT_MANAGER",
+  "reasonCode": "DIRECT_REPORT_GRANT",
+  "visibleFields": ["employeeId", "ptoBalance"],
+  "maskedFields": ["bankAccount", "baseSalary", "ssn"],
+  "auditTrail": [
+    {
+      "step": 1,
+      "stage": "GRAPH_RESOLUTION",
+      "matched": true,
+      "reason": "Actor 'emp-mgr' is the direct managerId of 'emp-ic'; resolved relationship to DIRECT_MANAGER."
+    },
+    {
+      "step": 2,
+      "stage": "RULE_EVALUATION",
+      "ruleId": "direct-mgr-approve-pto",
+      "effect": "ALLOW",
+      "matched": true,
+      "reason": "Matched ALLOW rule 'direct-mgr-approve-pto' (precedence=20) for relationship='DIRECT_MANAGER', action='APPROVE_TIME_OFF'."
+    },
+    {
+      "step": 3,
+      "stage": "FIELD_RESOLUTION",
+      "ruleId": "direct-mgr-approve-pto",
+      "effect": "ALLOW",
+      "matched": true,
+      "reason": "Resolved 2 visible field(s) and 3 masked field(s)."
+    },
+    {
+      "step": 4,
+      "stage": "FINAL_DECISION",
+      "ruleId": "direct-mgr-approve-pto",
+      "effect": "ALLOW",
+      "matched": true,
+      "reason": "Access granted by rule 'direct-mgr-approve-pto' with reasonCode='DIRECT_REPORT_GRANT'."
+    }
+  ]
+}
+```
+
+## Four Deployment Targets
+
+### 1. Importable ESM Library
+
+```ts
+import { evaluateAccess, redactRecord } from 'org-rbac-evaluator';
+import { EvaluateAccessRequestSchema } from 'org-rbac-evaluator/schemas';
+
+const decision = evaluateAccess({ orgChart, policy, actorId, targetId, action, requestedFields });
+const safeRecord = redactRecord({ record: employeeRecord, decision });
+```
+
+### 2. Standalone Node Server
+
+```bash
+npm run build
+PORT=3000 ENABLE_DOCS=true npm start
+```
+
+Endpoints:
+- `GET /health`
+- `POST /v1/access/evaluate`
+- `GET /docs` (Swagger UI) and `GET /docs/json` (OpenAPI 3.1.0), disabled when `ENABLE_DOCS=false`
+
+### 3. Docker Container (Node 22 Alpine)
+
+```bash
+docker build -t org-rbac-evaluator:latest .
+docker run --rm -p 3000:3000 -e ENABLE_DOCS=true org-rbac-evaluator:latest
+```
+
+### 4. AWS Lambda Adapter
+
+```bash
+npm run build
+# Configure Lambda handler to: dist/lambda.handler
+```
+
+`src/lambda.ts` lazily initializes and caches `awsLambdaFastify(buildApp({ logger: false, enableDocs: false }))` across warm invocations.
+
+## Local Development
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run build
+```

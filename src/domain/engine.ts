@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createFieldMatcher, filterFields, highestPrecedence } from './fields.js';
+import { collectRefusedEdits, createFieldMatcher, filterFields, highestPrecedence } from './fields.js';
 import { resolveRelationships } from './org-graph.js';
 import { matchTarget } from './target-conditions.js';
+import { isReadAction } from './types.js';
 import type {
   AccessDecision,
   AuditEntry,
@@ -11,6 +12,7 @@ import type {
   FieldPolicy,
   FieldRule,
   FieldRules,
+  FindRefusedEditsInput,
   ReasonCode,
   RedactRecordInput,
   ResolvedRelationship
@@ -66,16 +68,34 @@ function defaultAllowReasonCode(relationship: ResolvedRelationship): ReasonCode 
   }
 }
 
-/** A `DENY` rule that names `deniedFields` hides those fields; any other `DENY` blocks the action. */
+/**
+ * A `DENY` rule that names `deniedFields` or `readOnlyFields` limits only those fields; any
+ * other `DENY` blocks the action.
+ */
 function isFieldDeny(rule: FieldPolicy): boolean {
-  return rule.effect === 'DENY' && (rule.deniedFields?.length ?? 0) > 0;
+  return (
+    rule.effect === 'DENY' &&
+    ((rule.deniedFields?.length ?? 0) > 0 || (rule.readOnlyFields?.length ?? 0) > 0)
+  );
+}
+
+function describeFieldDeny(rule: FieldPolicy): string {
+  if (!isFieldDeny(rule)) {
+    return '';
+  }
+  return (['deniedFields', 'readOnlyFields'] as const)
+    .filter((list) => (rule[list]?.length ?? 0) > 0)
+    .map((list) => `, ${list}=[${rule[list]?.join(', ')}]`)
+    .join('');
 }
 
 /**
- * Turns matched rules into field grants and masks. A default mask is lifted only by an
- * ALLOW rule that names the field and isn't itself outranked by a rule's mask.
+ * Turns matched rules into the grants and masks for viewing or editing. Whatever masks a field
+ * also blocks edits to it. A default mask is lifted only by an ALLOW rule that names the field
+ * for the same right and isn't itself outranked by a rule's mask.
  */
 function resolveFieldRules(
+  right: 'view' | 'edit',
   matchedRules: readonly FieldPolicy[],
   activeAllows: readonly FieldPolicy[],
   defaultMasked: readonly string[]
@@ -83,10 +103,15 @@ function resolveFieldRules(
   const toFieldRules = (rule: FieldPolicy, fields: readonly string[] = []): FieldRule[] =>
     fields.map((field) => ({ field, precedence: rule.precedence ?? 0 }));
 
-  const grants = highestPrecedence(activeAllows.flatMap((r) => toFieldRules(r, r.allowedFields)));
+  const grants = highestPrecedence(
+    activeAllows.flatMap((r) =>
+      toFieldRules(r, right === 'view' ? r.allowedFields : r.editableFields)
+    )
+  );
   const ruleMasks = matchedRules.flatMap((r) => [
     ...toFieldRules(r, r.maskedFields),
-    ...toFieldRules(r, r.deniedFields)
+    ...toFieldRules(r, r.deniedFields),
+    ...(right === 'edit' ? toFieldRules(r, r.readOnlyFields) : [])
   ]);
   const { maskPrecedence } = createFieldMatcher({ grants, masks: ruleMasks });
   const liftedDefaults = new Set(
@@ -164,7 +189,7 @@ function evaluateRuleMatch(
 
   return {
     matched: true,
-    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'${isFieldDeny(rule) ? `, fields=[${rule.deniedFields?.join(', ')}]` : ''}${targetMatch.detail ? `; applied as a precaution because ${targetMatch.detail}` : ''}.`
+    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'${describeFieldDeny(rule)}${targetMatch.detail ? `; applied as a precaution because ${targetMatch.detail}` : ''}.`
   };
 }
 
@@ -201,7 +226,9 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode: 'ACTOR_NOT_FOUND',
       visibleFields: [],
       maskedFields,
+      editableFields: [],
       fieldRules: { grants: [], masks: [] },
+      editRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -221,7 +248,9 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode: 'TARGET_NOT_FOUND',
       visibleFields: [],
       maskedFields,
+      editableFields: [],
       fieldRules: { grants: [], masks: [] },
+      editRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -297,7 +326,9 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode,
       visibleFields: [],
       maskedFields,
+      editableFields: [],
       fieldRules: { grants: [], masks: [] },
+      editRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -317,7 +348,9 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode: 'NO_MATCHING_POLICY',
       visibleFields: [],
       maskedFields,
+      editableFields: [],
       fieldRules: { grants: [], masks: [] },
+      editRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -329,7 +362,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
 
   // An outranked DENY still cancels the ALLOW rules at or below its own precedence.
   const activeAllows = matchedAllows.filter((r) => (r.precedence ?? 0) > maxDenyPrecedence);
-  const policyRules = resolveFieldRules(matchedRules, activeAllows, defaultMasked);
+  const policyRules = resolveFieldRules('view', matchedRules, activeAllows, defaultMasked);
   const { grantPrecedence, isVisible } = createFieldMatcher(policyRules);
   const hasRequest = requestedFields !== undefined && requestedFields.length > 0;
 
@@ -346,6 +379,17 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       .map((mask) => mask.field)
       .filter((field) => !isVisible(field))
   ]);
+
+  const editRules: FieldRules = isReadAction(input.action)
+    ? { grants: [], masks: [] }
+    : resolveFieldRules('edit', matchedRules, activeAllows, defaultMasked);
+  const editMatcher = createFieldMatcher(editRules);
+  const editableFields = uniqueSorted(
+    (hasRequest
+      ? requestedFields
+      : [...policyRules.grants, ...editRules.grants].map((grant) => grant.field)
+    ).filter((field) => isVisible(field) && editMatcher.isVisible(field))
+  );
 
   // Limit the grants to what was requested, keeping higher grants on children of requested objects.
   let grants = policyRules.grants.filter((grant) => isVisible(grant.field));
@@ -366,7 +410,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     ruleId: topAllow.id,
     effect: 'ALLOW',
     matched: true,
-    reason: `Resolved ${visibleFields.length} visible field(s) and ${maskedFields.length} masked field(s).${
+    reason: `Resolved ${visibleFields.length} visible field(s) and ${maskedFields.length} masked field(s), ${editableFields.length} of the visible field(s) editable.${
       activeAllows.length < matchedAllows.length
         ? ` Ignored the fields of ${matchedAllows.length - activeAllows.length} ALLOW rule(s) at or below DENY precedence ${maxDenyPrecedence}.`
         : ''
@@ -399,7 +443,9 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     reasonCode,
     visibleFields,
     maskedFields,
+    editableFields,
     fieldRules: { grants, masks: policyRules.masks },
+    editRules,
     auditTrail
   };
 }
@@ -419,5 +465,22 @@ export function redactRecord<T extends Record<string, unknown>>(
     record,
     decision.allowed ? decision.fieldRules : { grants: [], masks: [] },
     mode === 'redact' ? redactionPlaceholder : undefined
+  );
+}
+
+/**
+ * Pure helper returning the paths in `changes` that the decision doesn't let the actor edit,
+ * sorted. Save the changes only when the list is empty. Replacing or clearing an object or list
+ * is refused when it holds anything the actor can't edit. When `decision.allowed` is false,
+ * every change is refused.
+ */
+export function findRefusedEdits(input: FindRefusedEditsInput): string[] {
+  const { record, changes, decision } = input;
+  const none: FieldRules = { grants: [], masks: [] };
+  const view = createFieldMatcher(decision.allowed ? decision.fieldRules : none);
+  const edit = createFieldMatcher(decision.allowed ? decision.editRules : none);
+
+  return uniqueSorted(
+    collectRefusedEdits(changes, record, (path) => view.isVisible(path) && edit.isVisible(path))
   );
 }

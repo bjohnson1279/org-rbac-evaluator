@@ -51,7 +51,7 @@ Matched `DENY` rules always override matched `ALLOW` rules at the same or lower 
 Each field is decided by the `precedence` of the rules that name it (default `0`):
 
 - A field is visible when its highest grant (`allowedFields`) outranks its highest mask (`maskedFields` or `deniedFields`). The mask wins a tie. `*` and parent objects count as grants at their rule's precedence.
-- `deniedFields` limits a `DENY` rule to the fields it lists. The action itself is unaffected, and the rule never grants it. A `DENY` rule without `deniedFields` blocks the whole action, even if it has `maskedFields`.
+- `deniedFields` limits a `DENY` rule to the fields it lists. The action itself is unaffected, and the rule never grants it. A `DENY` rule without `deniedFields` or [`readOnlyFields`](#view-and-edit-rights) blocks the whole action, even if it has `maskedFields`.
 - `defaultMaskedFields` have no precedence. Only an `ALLOW` rule that names the field exactly can lift one, and only if no rule's mask on that field ties or outranks it.
 
 For example, an HRBP who is also the target's dotted-line manager sees `baseSalary` here, while other dotted-line managers don't:
@@ -81,6 +81,54 @@ For example, an HRBP who is also the target's dotted-line manager sees `baseSala
 To hide a field from someone whatever those rules grant, add a higher `DENY` with `"deniedFields": ["baseSalary"]`.
 
 The decision lists the grants and masks it used in `fieldRules`, and `redactRecord()` applies them at every depth. If you redact records yourself, use `fieldRules` for nested values: `visibleFields` and `maskedFields` can't express a mask that applies under one object but not another. A mask without a `precedence` outranks every grant.
+
+### View and Edit Rights
+
+`allowedFields` lets an actor view fields. To let them change a field too, add it to `editableFields`:
+
+```json
+[
+  {
+    "id": "manager-edit-job",
+    "effect": "ALLOW",
+    "relationship": "DIRECT_MANAGER",
+    "action": "EDIT_JOB_INFO",
+    "precedence": 20,
+    "allowedFields": ["name", "title", "baseSalary"],
+    "editableFields": ["title"]
+  },
+  {
+    "id": "no-executive-title-edits",
+    "effect": "DENY",
+    "relationship": "*",
+    "action": "EDIT_JOB_INFO",
+    "precedence": 50,
+    "target": { "minLevel": 9 },
+    "readOnlyFields": ["title"]
+  }
+]
+```
+
+A direct manager sees all three fields and can change `title`, unless the employee is at level 9 or up. The decision returns the fields they can change in `editableFields`.
+
+- A field is editable only when it is also visible. The two grants can come from different rules.
+- `readOnlyFields` blocks edits without hiding the field. On a `DENY` rule it limits the rule to those edits, as `deniedFields` does for viewing.
+- [Field precedence](#field-precedence) applies to edits separately. The highest `editableFields` grant must outrank the highest `readOnlyFields`, `maskedFields` or `deniedFields` on that field, and loses a tie.
+- A field in `defaultMaskedFields` is editable only when `editableFields` names it exactly, as well as `allowedFields`.
+- Edit rights belong to the action being evaluated. `READ_*` actions never return editable fields, so evaluate the action that makes the change, such as `EDIT_JOB_INFO`.
+
+`allowed: true` means the action is allowed, not that every field can be changed. Before saving, check the changes with `findRefusedEdits()`:
+
+```ts
+const refused = findRefusedEdits({ record: currentRecord, changes, decision });
+if (refused.length > 0) {
+  throw new Error(`Not allowed to edit: ${refused.join(', ')}`);
+}
+```
+
+Pass the current, unredacted record and only the values to change. Nested objects in `changes` must be merged into the record, and any other value replaces what is there. Replacing or clearing an object or list is refused when it holds something the actor can't edit. Keys that contain a dot are always refused.
+
+If you check edits yourself, a field must pass both `fieldRules` and `editRules`, which have the same format.
 
 ### Target Conditions
 
@@ -123,6 +171,7 @@ When the target has no `level`, a rule with a level condition fails closed: an `
 ### Fail-Closed Defaults
 
 - An `ALLOW` rule without `allowedFields` grants the action but no fields. Use `["*"]` to grant every unmasked field.
+- `allowedFields` never makes a field editable. Only `editableFields` does.
 - An `ALLOW` rule applies to a `TERMINATED` actor only when its `actorStatuses` includes `TERMINATED`. `DENY` rules without `actorStatuses` apply to every status.
 - `redactRecord()` returns only fields the decision grants. Fields it doesn't mention are redacted or omitted.
 
@@ -193,11 +242,16 @@ When the target has no `level`, a rule with a level condition fails closed: an `
   "reasonCode": "DIRECT_REPORT_GRANT",
   "visibleFields": ["employeeId", "ptoBalance"],
   "maskedFields": ["bankAccount", "baseSalary", "ssn"],
+  "editableFields": [],
   "fieldRules": {
     "grants": [
       { "field": "employeeId", "precedence": 20 },
       { "field": "ptoBalance", "precedence": 20 }
     ],
+    "masks": [{ "field": "bankAccount" }, { "field": "baseSalary" }, { "field": "ssn" }]
+  },
+  "editRules": {
+    "grants": [],
     "masks": [{ "field": "bankAccount" }, { "field": "baseSalary" }, { "field": "ssn" }]
   },
   "auditTrail": [
@@ -221,7 +275,7 @@ When the target has no `level`, a rule with a level condition fails closed: an `
       "ruleId": "direct-mgr-approve-pto",
       "effect": "ALLOW",
       "matched": true,
-      "reason": "Resolved 2 visible field(s) and 3 masked field(s)."
+      "reason": "Resolved 2 visible field(s) and 3 masked field(s), 0 of the visible field(s) editable."
     },
     {
       "step": 4,
@@ -241,6 +295,7 @@ When the target has no `level`, a rule with a level condition fails closed: an `
 - Actors who hold several relationships now match rules for all of them, so they can gain access or be denied where they weren't before. Check policies for `DEPT_HRBP` rules that also reach managers.
 - `precedence` now applies to fields. A mask used to hide a field whatever its precedence, so a grant with a higher precedence, including `*`, can now show a field that a lower rule masks. Raise the mask's precedence, or use a `DENY` with `deniedFields`, where the field must stay hidden.
 - `redactRecord()` reads `decision.fieldRules`, which is new in the response, instead of `visibleFields` and `maskedFields`. Editing those two lists no longer changes what it returns.
+- `allowedFields` now grants viewing only. If you treated `visibleFields` as the fields an `EDIT_JOB_INFO` or other write decision lets someone change, add `editableFields` to those rules and read `editableFields` from the decision. `editableFields` and `editRules` are new in the response.
 - Access now fails closed as described in [Fail-Closed Defaults](#fail-closed-defaults) and [Field Paths](#field-paths). `ALLOW` rules need `allowedFields` to show fields, and need `actorStatuses` to include `TERMINATED` to cover former employees.
 
 ## Four Deployment Targets
@@ -248,11 +303,12 @@ When the target has no `level`, a rule with a level condition fails closed: an `
 ### 1. Importable ESM Library
 
 ```ts
-import { evaluateAccess, redactRecord } from 'org-rbac-evaluator';
+import { evaluateAccess, findRefusedEdits, redactRecord } from 'org-rbac-evaluator';
 import { EvaluateAccessRequestSchema } from 'org-rbac-evaluator/schemas';
 
 const decision = evaluateAccess({ orgChart, policy, actorId, targetId, action, requestedFields });
 const safeRecord = redactRecord({ record: employeeRecord, decision });
+const refusedPaths = findRefusedEdits({ record: employeeRecord, changes, decision });
 ```
 
 ### 2. Standalone Node Server

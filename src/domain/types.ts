@@ -86,7 +86,10 @@ export interface FieldPolicy {
   actorStatuses?: EmployeeStatus[];
   precedence?: number;
   allowedFields?: string[];
+  /** Hides these fields from grants at the same or lower precedence. */
   maskedFields?: string[];
+  /** Limits a `DENY` rule to these fields instead of the whole action. */
+  deniedFields?: string[];
   reasonCode?: ReasonCode;
 }
 
@@ -106,6 +109,18 @@ export interface AuditEntry {
   reason: string;
 }
 
+export interface FieldRule {
+  field: string;
+  /** Left out for default masks, which outrank every grant. */
+  precedence?: number;
+}
+
+/** A field is visible when its highest grant outranks its highest mask. */
+export interface FieldRules {
+  grants: FieldRule[];
+  masks: FieldRule[];
+}
+
 export interface AccessDecision {
   decisionId: string;
   allowed: boolean;
@@ -114,6 +129,8 @@ export interface AccessDecision {
   reasonCode: ReasonCode;
   visibleFields: string[];
   maskedFields: string[];
+  /** The grants and masks behind the two lists above; `redactRecord` applies these to nested values. */
+  fieldRules: FieldRules;
   auditTrail: AuditEntry[];
 }
 
@@ -128,7 +145,7 @@ export interface EvaluateAccessInput {
 
 export interface RedactRecordInput<T extends Record<string, unknown> = Record<string, unknown>> {
   record: T;
-  decision: Pick<AccessDecision, 'allowed' | 'visibleFields' | 'maskedFields'>;
+  decision: Pick<AccessDecision, 'allowed' | 'fieldRules'>;
   mode?: 'redact' | 'omit';
   redactionPlaceholder?: string;
 }

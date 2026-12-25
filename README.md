@@ -35,7 +35,7 @@ An actor can hold several relationships to a target at once. `resolveRelationshi
 `DIRECT_MANAGER`, `DOTTED_LINE_MANAGER`, `SKIP_LEVEL_MANAGER`, `DEPT_HRBP`
 
 - A rule applies when the actor holds its `relationship`, whatever else they hold. An HRBP who is also a dotted-line manager gets both sets of `ALLOW` rules and is bound by both sets of `DENY` rules.
-- Fields granted through any relationship are combined. A policy mask on any matched `ALLOW` rule still wins, even over a grant from another relationship.
+- Fields granted through any relationship are combined. When one relationship's rule masks a field that another's grants, [field precedence](#field-precedence) decides.
 - `SELF` is always the only relationship, so an HRBP or manager gains no extra rights over their own record.
 - `PEER` (same manager or department) applies only when none of the above do, and `NONE` only when `PEER` doesn't either. A `PEER` rule therefore never reaches a manager who shares the target's department.
 - When a rule sets no `reasonCode`, the default comes from the rule's own relationship. A `*` rule uses the closest one.
@@ -44,19 +44,55 @@ Circular `managerId` chains (e.g., `A -> B -> A`) are detected via visited-set t
 
 ### Explicit DENY Override
 
-Matched `DENY` rules always override matched `ALLOW` rules at the same or lower `precedence` value, producing `allowed: false` and `reasonCode: "EXPLICIT_DENY_OVERRIDE"`.
+Matched `DENY` rules always override matched `ALLOW` rules at the same or lower `precedence` value, producing `allowed: false` and `reasonCode: "EXPLICIT_DENY_OVERRIDE"`. When a higher `ALLOW` outranks the `DENY`, the action is allowed, but `ALLOW` rules at or below the `DENY`'s precedence still grant no fields.
+
+### Field Precedence
+
+Each field is decided by the `precedence` of the rules that name it (default `0`):
+
+- A field is visible when its highest grant (`allowedFields`) outranks its highest mask (`maskedFields` or `deniedFields`). The mask wins a tie. `*` and parent objects count as grants at their rule's precedence.
+- `deniedFields` limits a `DENY` rule to the fields it lists. The action itself is unaffected, and the rule never grants it. A `DENY` rule without `deniedFields` blocks the whole action, even if it has `maskedFields`.
+- `defaultMaskedFields` have no precedence. Only an `ALLOW` rule that names the field exactly can lift one, and only if no rule's mask on that field ties or outranks it.
+
+For example, an HRBP who is also the target's dotted-line manager sees `baseSalary` here, while other dotted-line managers don't:
+
+```json
+[
+  {
+    "id": "dotted-line-read",
+    "effect": "ALLOW",
+    "relationship": "DOTTED_LINE_MANAGER",
+    "action": "READ_PROFILE",
+    "precedence": 20,
+    "allowedFields": ["name"],
+    "maskedFields": ["baseSalary"]
+  },
+  {
+    "id": "hrbp-read",
+    "effect": "ALLOW",
+    "relationship": "DEPT_HRBP",
+    "action": "READ_PROFILE",
+    "precedence": 30,
+    "allowedFields": ["baseSalary"]
+  }
+]
+```
+
+To hide a field from someone whatever those rules grant, add a higher `DENY` with `"deniedFields": ["baseSalary"]`.
+
+The decision lists the grants and masks it used in `fieldRules`, and `redactRecord()` applies them at every depth. If you redact records yourself, use `fieldRules` for nested values: `visibleFields` and `maskedFields` can't express a mask that applies under one object but not another. A mask without a `precedence` outranks every grant.
 
 ### Fail-Closed Defaults
 
 - An `ALLOW` rule without `allowedFields` grants the action but no fields. Use `["*"]` to grant every unmasked field.
 - An `ALLOW` rule applies to a `TERMINATED` actor only when its `actorStatuses` includes `TERMINATED`. `DENY` rules without `actorStatuses` apply to every status.
-- `redactRecord()` returns only `visibleFields`. Fields the decision doesn't mention are redacted or omitted.
+- `redactRecord()` returns only fields the decision grants. Fields it doesn't mention are redacted or omitted.
 
 ### Field Paths
 
 - Grants are case-sensitive and start at the top of the record. `address` grants everything below it, and `address.city` grants only that child. Arrays are transparent, so `dependents.name` applies to every item.
-- Masks ignore case and apply at any depth, so `ssn` also masks `SSN` and `dependents.ssn`. A policy mask wins over a grant.
-- Naming a default-masked field exactly in `allowedFields` lifts its default mask at every depth that is granted. `*` or a parent object does not lift it.
+- Masks ignore case and apply at any depth, so `ssn` also masks `SSN` and `dependents.ssn`.
+- Naming a default-masked field exactly in `allowedFields` lifts its default mask at every depth that is granted, subject to [field precedence](#field-precedence). `*` or a parent object does not lift it.
 - When a grant is `*` and no `requestedFields` are sent, `visibleFields` is `["*"]`, meaning every field that `maskedFields` doesn't cover.
 - Dates are kept. Maps, class instances and other non-plain objects are hidden whole.
 
@@ -119,6 +155,13 @@ Matched `DENY` rules always override matched `ALLOW` rules at the same or lower 
   "reasonCode": "DIRECT_REPORT_GRANT",
   "visibleFields": ["employeeId", "ptoBalance"],
   "maskedFields": ["bankAccount", "baseSalary", "ssn"],
+  "fieldRules": {
+    "grants": [
+      { "field": "employeeId", "precedence": 20 },
+      { "field": "ptoBalance", "precedence": 20 }
+    ],
+    "masks": [{ "field": "bankAccount" }, { "field": "baseSalary" }, { "field": "ssn" }]
+  },
   "auditTrail": [
     {
       "step": 1,
@@ -157,7 +200,9 @@ Matched `DENY` rules always override matched `ALLOW` rules at the same or lower 
 ## Upgrading from 1.x to 2.0
 
 - `resolvedRelationship` in the decision is now `resolvedRelationships`, a list that is never empty. `resolveRelationship()` is now `resolveRelationships()` and returns `relationships`. The endpoint path is still `/v1/access/evaluate`.
-- Actors who hold several relationships now match rules for all of them, so they can gain access or be denied where they weren't before. Check policies for `DEPT_HRBP` rules that also reach managers, and for `maskedFields` on manager rules that hide fields your HRBP rules grant.
+- Actors who hold several relationships now match rules for all of them, so they can gain access or be denied where they weren't before. Check policies for `DEPT_HRBP` rules that also reach managers.
+- `precedence` now applies to fields. A mask used to hide a field whatever its precedence, so a grant with a higher precedence, including `*`, can now show a field that a lower rule masks. Raise the mask's precedence, or use a `DENY` with `deniedFields`, where the field must stay hidden.
+- `redactRecord()` reads `decision.fieldRules`, which is new in the response, instead of `visibleFields` and `maskedFields`. Editing those two lists no longer changes what it returns.
 - Access now fails closed as described in [Fail-Closed Defaults](#fail-closed-defaults) and [Field Paths](#field-paths). `ALLOW` rules need `allowedFields` to show fields, and need `actorStatuses` to include `TERMINATED` to cover former employees.
 
 ## Four Deployment Targets

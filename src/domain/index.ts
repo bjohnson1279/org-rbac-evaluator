@@ -21,6 +21,8 @@ export type {
   EmployeeStatus,
   EvaluateAccessInput,
   FieldPolicy,
+  FieldRule,
+  FieldRules,
   PolicyEffect,
   ReasonCode,
   RedactRecordInput,

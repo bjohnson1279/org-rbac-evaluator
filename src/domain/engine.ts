@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { filterFields, isFieldGranted, isFieldMasked } from './fields.js';
+import { createFieldMatcher, filterFields, highestPrecedence } from './fields.js';
 import { resolveRelationships } from './org-graph.js';
 import type {
   AccessDecision,
@@ -8,6 +8,8 @@ import type {
   EmployeeStatus,
   EvaluateAccessInput,
   FieldPolicy,
+  FieldRule,
+  FieldRules,
   ReasonCode,
   RedactRecordInput,
   ResolvedRelationship
@@ -63,6 +65,46 @@ function defaultAllowReasonCode(relationship: ResolvedRelationship): ReasonCode 
   }
 }
 
+/** A `DENY` rule that names `deniedFields` hides those fields; any other `DENY` blocks the action. */
+function isFieldDeny(rule: FieldPolicy): boolean {
+  return rule.effect === 'DENY' && (rule.deniedFields?.length ?? 0) > 0;
+}
+
+/**
+ * Turns matched rules into field grants and masks. A default mask is lifted only by an
+ * ALLOW rule that names the field and isn't itself outranked by a rule's mask.
+ */
+function resolveFieldRules(
+  matchedRules: readonly FieldPolicy[],
+  activeAllows: readonly FieldPolicy[],
+  defaultMasked: readonly string[]
+): FieldRules {
+  const toFieldRules = (rule: FieldPolicy, fields: readonly string[] = []): FieldRule[] =>
+    fields.map((field) => ({ field, precedence: rule.precedence ?? 0 }));
+
+  const grants = highestPrecedence(activeAllows.flatMap((r) => toFieldRules(r, r.allowedFields)));
+  const ruleMasks = matchedRules.flatMap((r) => [
+    ...toFieldRules(r, r.maskedFields),
+    ...toFieldRules(r, r.deniedFields)
+  ]);
+  const { maskPrecedence } = createFieldMatcher({ grants, masks: ruleMasks });
+  const liftedDefaults = new Set(
+    grants
+      .filter(
+        ({ field, precedence = 0 }) => precedence > (maskPrecedence(field) ?? Number.NEGATIVE_INFINITY)
+      )
+      .map(({ field }) => field)
+  );
+  const defaultMasks = defaultMasked
+    .filter((field) => !liftedDefaults.has(field))
+    .map((field) => ({ field }));
+
+  return {
+    grants,
+    masks: highestPrecedence([...ruleMasks, ...defaultMasks])
+  };
+}
+
 interface RuleMatchResult {
   matched: boolean;
   reason: string;
@@ -112,7 +154,7 @@ function evaluateRuleMatch(
 
   return {
     matched: true,
-    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'.`
+    reason: `Matched ${rule.effect} rule '${rule.id}' (precedence=${rule.precedence ?? 0}) for relationship='${rule.relationship}', action='${action}'${isFieldDeny(rule) ? `, fields=[${rule.deniedFields?.join(', ')}]` : ''}.`
   };
 }
 
@@ -149,6 +191,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode: 'ACTOR_NOT_FOUND',
       visibleFields: [],
       maskedFields,
+      fieldRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -168,10 +211,12 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode: 'TARGET_NOT_FOUND',
       visibleFields: [],
       maskedFields,
+      fieldRules: { grants: [], masks: [] },
       auditTrail
     };
   }
 
+  const matchedRules: FieldPolicy[] = [];
   const matchedAllows: FieldPolicy[] = [];
   const matchedDenies: FieldPolicy[] = [];
 
@@ -185,10 +230,11 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reason: match.reason
     });
     if (match.matched) {
-      if (rule.effect === 'DENY') {
-        matchedDenies.push(rule);
-      } else {
+      matchedRules.push(rule);
+      if (rule.effect === 'ALLOW') {
         matchedAllows.push(rule);
+      } else if (!isFieldDeny(rule)) {
+        matchedDenies.push(rule);
       }
     }
   }
@@ -235,6 +281,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode,
       visibleFields: [],
       maskedFields,
+      fieldRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -254,6 +301,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
       reasonCode: 'NO_MATCHING_POLICY',
       visibleFields: [],
       maskedFields,
+      fieldRules: { grants: [], masks: [] },
       auditTrail
     };
   }
@@ -263,40 +311,38 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     (curr.precedence ?? 0) > (best.precedence ?? 0) ? curr : best
   );
 
-  const explicitAllowed = new Set<string>(matchedAllows.flatMap((r) => r.allowedFields ?? []));
-  const explicitRuleMasked = new Set<string>(matchedAllows.flatMap((r) => r.maskedFields ?? []));
-  const effectiveMasked = new Set<string>(explicitRuleMasked);
+  // An outranked DENY still cancels the ALLOW rules at or below its own precedence.
+  const activeAllows = matchedAllows.filter((r) => (r.precedence ?? 0) > maxDenyPrecedence);
+  const policyRules = resolveFieldRules(matchedRules, activeAllows, defaultMasked);
+  const { grantPrecedence, isVisible } = createFieldMatcher(policyRules);
+  const hasRequest = requestedFields !== undefined && requestedFields.length > 0;
 
-  for (const field of defaultMasked) {
-    if (!explicitAllowed.has(field)) {
-      effectiveMasked.add(field);
-    }
-  }
+  const visibleFields = uniqueSorted(
+    (hasRequest ? requestedFields : policyRules.grants.map((grant) => grant.field)).filter(
+      isVisible
+    )
+  );
+  const visible = new Set(visibleFields);
+  const refusedFields = hasRequest ? requestedFields.filter((field) => !visible.has(field)) : [];
+  const maskedFields = uniqueSorted([
+    ...refusedFields,
+    ...policyRules.masks
+      .map((mask) => mask.field)
+      .filter((field) => !isVisible(field))
+  ]);
 
-  let visibleFields: string[];
-  let maskedFields: string[];
-  let requestedSensitiveMasked = false;
-
-  if (requestedFields && requestedFields.length > 0) {
-    const visible = new Set<string>();
-    const masked = new Set<string>(effectiveMasked);
-
-    for (const field of requestedFields) {
-      if (isFieldGranted(field, explicitAllowed) && !isFieldMasked(field, effectiveMasked)) {
-        visible.add(field);
-      } else {
-        masked.add(field);
-        requestedSensitiveMasked = true;
-      }
-    }
-
-    visibleFields = uniqueSorted(visible);
-    maskedFields = uniqueSorted(masked);
-  } else {
-    visibleFields = uniqueSorted(
-      [...explicitAllowed].filter((field) => !isFieldMasked(field, effectiveMasked))
-    );
-    maskedFields = uniqueSorted(effectiveMasked);
+  // Limit the grants to what was requested, keeping higher grants on children of requested objects.
+  let grants = policyRules.grants.filter((grant) => isVisible(grant.field));
+  if (hasRequest) {
+    const requestedGrants = visibleFields.map((field) => ({
+      field,
+      precedence: grantPrecedence(field)
+    }));
+    const requested = createFieldMatcher({ grants: requestedGrants, masks: [] });
+    grants = highestPrecedence([
+      ...requestedGrants,
+      ...grants.filter((grant) => requested.isVisible(grant.field))
+    ]);
   }
 
   pushAudit({
@@ -304,11 +350,15 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     ruleId: topAllow.id,
     effect: 'ALLOW',
     matched: true,
-    reason: `Resolved ${visibleFields.length} visible field(s) and ${maskedFields.length} masked field(s).`
+    reason: `Resolved ${visibleFields.length} visible field(s) and ${maskedFields.length} masked field(s).${
+      activeAllows.length < matchedAllows.length
+        ? ` Ignored the fields of ${matchedAllows.length - activeAllows.length} ALLOW rule(s) at or below DENY precedence ${maxDenyPrecedence}.`
+        : ''
+    }`
   });
 
   let reasonCode: ReasonCode;
-  if (requestedSensitiveMasked && visibleFields.length === 0) {
+  if (refusedFields.length > 0 && visibleFields.length === 0) {
     reasonCode = 'SENSITIVE_FIELD_MASKED';
   } else if (topAllow.reasonCode) {
     reasonCode = topAllow.reasonCode;
@@ -333,14 +383,15 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     reasonCode,
     visibleFields,
     maskedFields,
+    fieldRules: { grants, masks: policyRules.masks },
     auditTrail
   };
 }
 
 /**
- * Pure helper returning a copy of `record` that keeps only the decision's
- * `visibleFields`, minus anything covered by `maskedFields` at any depth. Every other
- * value is replaced with `"[REDACTED]"` (default) or omitted when `mode: 'omit'`.
+ * Pure helper returning a copy of `record` that keeps only values the decision's
+ * `fieldRules` make visible at each depth. Every other value is replaced with
+ * `"[REDACTED]"` (default) or omitted when `mode: 'omit'`.
  * When `decision.allowed` is false, all fields are masked or omitted.
  */
 export function redactRecord<T extends Record<string, unknown>>(
@@ -348,9 +399,9 @@ export function redactRecord<T extends Record<string, unknown>>(
 ): Record<string, unknown> {
   const { record, decision, mode = 'redact', redactionPlaceholder = '[REDACTED]' } = input;
 
-  return filterFields(record, {
-    granted: new Set(decision.allowed ? decision.visibleFields : []),
-    masked: new Set(decision.maskedFields),
-    placeholder: mode === 'redact' ? redactionPlaceholder : undefined
-  });
+  return filterFields(
+    record,
+    decision.allowed ? decision.fieldRules : { grants: [], masks: [] },
+    mode === 'redact' ? redactionPlaceholder : undefined
+  );
 }

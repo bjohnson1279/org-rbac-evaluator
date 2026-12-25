@@ -172,6 +172,19 @@ Endpoints:
 - `POST /v1/access/evaluate`
 - `GET /docs` (Swagger UI) and `GET /docs/json` (OpenAPI 3.1.0), disabled when `ENABLE_DOCS=false`
 
+#### Request limits
+
+`MAX_EMPLOYEES` sets the most employees accepted in one request's `orgChart`. The default is 10,000. When calling `buildApp()` directly, pass `maxEmployees` instead.
+
+| Limit | Default | How it follows `MAX_EMPLOYEES` |
+| --- | --- | --- |
+| Employees in `orgChart` | 10,000 | Equal to it |
+| Request body | about 6.2 MB | 1 MiB plus 512 bytes per employee |
+| Entries in any other list | 10,000 | Equal to it, never below 10,000 |
+| Entries across all lists | 100,000 | 10 times the limit above |
+
+Requests over the body limit get a `413`. Requests over the other limits get a `400`. The limits apply to the HTTP API only, not to the library or `EvaluateAccessRequestSchema`.
+
 ### 3. Docker Container (Node 22 Alpine)
 
 ```bash
@@ -187,6 +200,8 @@ npm run build
 ```
 
 `src/lambda.ts` lazily initializes and caches `awsLambdaFastify(buildApp({ logger: false, enableDocs: false }))` across warm invocations.
+
+`MAX_EMPLOYEES` applies here too, but Lambda caps a synchronous request payload at 6 MB, so raising it doesn't let larger requests through.
 
 ## Local Development
 

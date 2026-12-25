@@ -14,10 +14,13 @@ import {
   HealthResponseSchema,
   ProblemDetailsSchema
 } from '../schemas/index.js';
+import { assertListLimits, resolveRequestLimits } from './limits.js';
 
 export interface BuildAppOptions {
   logger?: boolean;
   enableDocs?: boolean;
+  /** Most employees accepted per request. Defaults to `MAX_EMPLOYEES`, or 10,000 when that is unset. */
+  maxEmployees?: number;
 }
 
 const MAX_REPORTED_VALIDATION_ERRORS = 100;
@@ -37,6 +40,10 @@ const boundedValidatorCompiler: typeof validatorCompiler = (route) => {
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const enableDocs = options.enableDocs ?? process.env.ENABLE_DOCS !== 'false';
+  const limits = resolveRequestLimits(options.maxEmployees);
+  const evaluateBodySchema = EvaluateAccessRequestSchema.extend({
+    orgChart: EvaluateAccessRequestSchema.shape.orgChart.max(limits.maxEmployees)
+  });
 
   const app = Fastify({
     logger: options.logger ?? false
@@ -121,13 +128,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     typedApp.post(
       '/v1/access/evaluate',
       {
+        bodyLimit: limits.bodyLimit,
+        preValidation: async (request) => assertListLimits(request.body, limits),
         schema: {
           summary: 'Evaluate HRIS relationship-based access control and field-level masking',
           tags: ['Access'],
-          body: EvaluateAccessRequestSchema,
+          body: evaluateBodySchema,
           response: {
             200: AccessDecisionSchema,
-            400: ProblemDetailsSchema
+            400: ProblemDetailsSchema,
+            413: ProblemDetailsSchema
           }
         }
       },

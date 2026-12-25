@@ -6,7 +6,8 @@ import {
   EMPLOYEE_STATUSES,
   POLICY_EFFECTS,
   REASON_CODES,
-  RESOLVED_RELATIONSHIPS
+  RESOLVED_RELATIONSHIPS,
+  isReadAction
 } from '../domain/index.js';
 
 export const EmployeeRoleSchema = z.enum(EMPLOYEE_ROLES);
@@ -63,13 +64,28 @@ export const FieldPolicySchema = z
     allowedFields: z.array(z.string().min(1)).optional(),
     maskedFields: z.array(z.string().min(1)).optional(),
     deniedFields: z.array(z.string().min(1)).min(1).optional(),
+    editableFields: z.array(z.string().min(1)).optional(),
+    readOnlyFields: z.array(z.string().min(1)).min(1).optional(),
     reasonCode: ReasonCodeSchema.optional()
   })
   .strict()
   .refine((rule) => rule.effect === 'DENY' || rule.deniedFields === undefined, {
     path: ['deniedFields'],
     message: 'deniedFields is only valid on DENY rules; use maskedFields on ALLOW rules'
-  });
+  })
+  .refine((rule) => rule.effect === 'ALLOW' || rule.editableFields === undefined, {
+    path: ['editableFields'],
+    message: 'editableFields is only valid on ALLOW rules; use readOnlyFields on DENY rules'
+  })
+  .refine(
+    (rule) =>
+      !isReadAction(rule.action) ||
+      (rule.editableFields === undefined && rule.readOnlyFields === undefined),
+    {
+      path: ['action'],
+      message: 'editableFields and readOnlyFields have no effect on read actions'
+    }
+  );
 
 export const AccessPolicySchema = z
   .object({
@@ -124,7 +140,9 @@ export const AccessDecisionSchema = z
     reasonCode: ReasonCodeSchema,
     visibleFields: z.array(z.string()),
     maskedFields: z.array(z.string()),
+    editableFields: z.array(z.string()),
     fieldRules: FieldRulesSchema,
+    editRules: FieldRulesSchema,
     auditTrail: z.array(AuditEntrySchema)
   })
   .strict();

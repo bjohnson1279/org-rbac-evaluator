@@ -151,7 +151,50 @@ function filterValue(value: unknown, path: string, filter: FieldFilter): unknown
   if (isPlainObject(value)) {
     return [filterObject(value, filter, `${path}.`)];
   }
-  // Maps, class instances and similar can hold masked data that cannot be checked here.
-  const isLeaf = value === null || typeof value !== 'object' || value instanceof Date;
-  return isVisible && isLeaf ? [value] : hidden;
+  return isVisible && isLeaf(value) ? [value] : hidden;
+}
+
+/** Maps, class instances and similar are not leaves: they can hold masked data that cannot be checked. */
+function isLeaf(value: unknown): boolean {
+  return value === null || typeof value !== 'object' || value instanceof Date;
+}
+
+/** Paths in `changes` that `isEditable` refuses, merging nested objects into `current`. */
+export function collectRefusedEdits(
+  changes: Record<string, unknown>,
+  current: Record<string, unknown>,
+  isEditable: (path: string) => boolean,
+  parentPath = ''
+): string[] {
+  return Object.entries(changes).flatMap(([key, value]) => {
+    const path = `${parentPath}${key}`;
+    // A dotted key could be read as a nested path, which would skip the check of what it replaces.
+    if (key.includes('.')) {
+      return [path];
+    }
+    const existing = Object.hasOwn(current, key) ? current[key] : undefined;
+    if (isPlainObject(value) && isPlainObject(existing) && Object.keys(value).length > 0) {
+      return collectRefusedEdits(value, existing, isEditable, `${path}.`);
+    }
+    const replacesProtected =
+      existing !== undefined && refusedLeaves(existing, path, isEditable).length > 0;
+    return replacesProtected ? [path] : refusedLeaves(value, path, isEditable);
+  });
+}
+
+function refusedLeaves(
+  value: unknown,
+  path: string,
+  isEditable: (path: string) => boolean
+): string[] {
+  if (Array.isArray(value) && value.length > 0) {
+    return value.flatMap((item) => refusedLeaves(item, path, isEditable));
+  }
+  if (isPlainObject(value) && Object.keys(value).length > 0) {
+    return Object.entries(value).flatMap(([key, child]) =>
+      refusedLeaves(child, `${path}.${key}`, isEditable)
+    );
+  }
+  const isCheckable = isLeaf(value) || Array.isArray(value) || isPlainObject(value);
+  return isCheckable && isEditable(path) ? [] : [path];
 }

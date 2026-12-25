@@ -23,6 +23,11 @@ export const ACCESS_ACTIONS = [
 
 export type AccessAction = (typeof ACCESS_ACTIONS)[number];
 
+/** Read actions never make a field editable. */
+export function isReadAction(action: AccessAction | '*'): boolean {
+  return action.startsWith('READ_');
+}
+
 export const RESOLVED_RELATIONSHIPS = [
   'SELF',
   'DIRECT_MANAGER',
@@ -101,11 +106,19 @@ export interface FieldPolicy {
   actorStatuses?: EmployeeStatus[];
   target?: TargetConditions;
   precedence?: number;
+  /** Fields the actor can view. */
   allowedFields?: string[];
+  /** Fields the actor can also edit. They must be visible too, and read actions ignore this list. */
+  editableFields?: string[];
   /** Hides these fields from grants at the same or lower precedence. */
   maskedFields?: string[];
   /** Limits a `DENY` rule to these fields instead of the whole action. */
   deniedFields?: string[];
+  /**
+   * Blocks edits to these fields from grants at the same or lower precedence, without hiding them.
+   * On a `DENY` rule, also limits the rule to those edits instead of the whole action.
+   */
+  readOnlyFields?: string[];
   reasonCode?: ReasonCode;
 }
 
@@ -145,8 +158,12 @@ export interface AccessDecision {
   reasonCode: ReasonCode;
   visibleFields: string[];
   maskedFields: string[];
-  /** The grants and masks behind the two lists above; `redactRecord` applies these to nested values. */
+  /** The visible fields that the actor can also edit; always empty for read actions. */
+  editableFields: string[];
+  /** The grants and masks behind `visibleFields` and `maskedFields`; `redactRecord` applies these to nested values. */
   fieldRules: FieldRules;
+  /** The same for edits. A field is editable only when both `fieldRules` and `editRules` allow it. */
+  editRules: FieldRules;
   auditTrail: AuditEntry[];
 }
 
@@ -164,4 +181,12 @@ export interface RedactRecordInput<T extends Record<string, unknown> = Record<st
   decision: Pick<AccessDecision, 'allowed' | 'fieldRules'>;
   mode?: 'redact' | 'omit';
   redactionPlaceholder?: string;
+}
+
+export interface FindRefusedEditsInput {
+  /** The record as it is now, before the changes and before any redaction. */
+  record: Record<string, unknown>;
+  /** Only the values to change. Nested objects are merged into the record; any other value replaces what is there. */
+  changes: Record<string, unknown>;
+  decision: Pick<AccessDecision, 'allowed' | 'fieldRules' | 'editRules'>;
 }

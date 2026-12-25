@@ -1,4 +1,4 @@
-export { evaluateAccess, redactRecord } from './engine.js';
+export { evaluateAccess, findRefusedEdits, redactRecord } from './engine.js';
 export { resolveRelationships } from './org-graph.js';
 export type { RelationshipResolution } from './org-graph.js';
 export {
@@ -8,7 +8,8 @@ export {
   EMPLOYEE_STATUSES,
   POLICY_EFFECTS,
   REASON_CODES,
-  RESOLVED_RELATIONSHIPS
+  RESOLVED_RELATIONSHIPS,
+  isReadAction
 } from './types.js';
 export type {
   AccessAction,
@@ -23,6 +24,7 @@ export type {
   FieldPolicy,
   FieldRule,
   FieldRules,
+  FindRefusedEditsInput,
   PolicyEffect,
   ReasonCode,
   RedactRecordInput,

@@ -34,11 +34,25 @@ flowchart LR
 
 `SELF` > `DIRECT_MANAGER` > `DOTTED_LINE_MANAGER` > `SKIP_LEVEL_MANAGER` > `DEPT_HRBP` > `PEER` > `NONE`
 
-Circular `managerId` chains (e.g., `A -> B -> A`) are detected via visited-set traversal, halted safely without stack overflow, and recorded in `auditTrail` under `stage: "CYCLE_DETECTION"`.
+Circular `managerId` chains (e.g., `A -> B -> A`) are detected via visited-set traversal, halted safely without stack overflow, and recorded in `auditTrail` under `stage: "CYCLE_DETECTION"`. Links inside a cycle never grant `DIRECT_MANAGER` or `SKIP_LEVEL_MANAGER`, and neither do managers reached through one. Links below the cycle still count.
 
 ### Explicit DENY Override
 
 Matched `DENY` rules always override matched `ALLOW` rules at the same or lower `precedence` value, producing `allowed: false` and `reasonCode: "EXPLICIT_DENY_OVERRIDE"`.
+
+### Fail-Closed Defaults
+
+- An `ALLOW` rule without `allowedFields` grants the action but no fields. Use `["*"]` to grant every unmasked field.
+- An `ALLOW` rule applies to a `TERMINATED` actor only when its `actorStatuses` includes `TERMINATED`. `DENY` rules without `actorStatuses` apply to every status.
+- `redactRecord()` returns only `visibleFields`. Fields the decision doesn't mention are redacted or omitted.
+
+### Field Paths
+
+- Grants are case-sensitive and start at the top of the record. `address` grants everything below it, and `address.city` grants only that child. Arrays are transparent, so `dependents.name` applies to every item.
+- Masks ignore case and apply at any depth, so `ssn` also masks `SSN` and `dependents.ssn`. A policy mask wins over a grant.
+- Naming a default-masked field exactly in `allowedFields` lifts its default mask at every depth that is granted. `*` or a parent object does not lift it.
+- When a grant is `*` and no `requestedFields` are sent, `visibleFields` is `["*"]`, meaning every field that `maskedFields` doesn't cover.
+- Dates are kept. Maps, class instances and other non-plain objects are hidden whole.
 
 ## Sample Request & Response
 

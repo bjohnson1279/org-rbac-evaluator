@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { filterFields, isFieldGranted, isFieldMasked } from './fields.js';
 import { resolveRelationship } from './org-graph.js';
 import type {
   AccessDecision,
@@ -95,10 +96,17 @@ function evaluateRuleMatch(
   }
 
   const actorStatus: EmployeeStatus = actor.status ?? 'ACTIVE';
-  if (rule.actorStatuses && rule.actorStatuses.length > 0 && !rule.actorStatuses.includes(actorStatus)) {
+  if (rule.actorStatuses && rule.actorStatuses.length > 0) {
+    if (!rule.actorStatuses.includes(actorStatus)) {
+      return {
+        matched: false,
+        reason: `Skipped rule '${rule.id}': actor status '${actorStatus}' not in [${rule.actorStatuses.join(', ')}].`
+      };
+    }
+  } else if (rule.effect === 'ALLOW' && actorStatus === 'TERMINATED') {
     return {
       matched: false,
-      reason: `Skipped rule '${rule.id}': actor status '${actorStatus}' not in [${rule.actorStatuses.join(', ')}].`
+      reason: `Skipped rule '${rule.id}': ALLOW rules apply to TERMINATED actors only when actorStatuses includes 'TERMINATED'.`
     };
   }
 
@@ -274,14 +282,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     const masked = new Set<string>(effectiveMasked);
 
     for (const field of requestedFields) {
-      if (effectiveMasked.has(field)) {
-        masked.add(field);
-        requestedSensitiveMasked = true;
-      } else if (
-        explicitAllowed.size === 0 ||
-        explicitAllowed.has('*') ||
-        explicitAllowed.has(field)
-      ) {
+      if (isFieldGranted(field, explicitAllowed) && !isFieldMasked(field, effectiveMasked)) {
         visible.add(field);
       } else {
         masked.add(field);
@@ -293,7 +294,7 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
     maskedFields = uniqueSorted(masked);
   } else {
     visibleFields = uniqueSorted(
-      [...explicitAllowed].filter((f) => f !== '*' && !effectiveMasked.has(f))
+      [...explicitAllowed].filter((field) => !isFieldMasked(field, effectiveMasked))
     );
     maskedFields = uniqueSorted(effectiveMasked);
   }
@@ -335,28 +336,19 @@ export function evaluateAccess(input: EvaluateAccessInput): AccessDecision {
 }
 
 /**
- * Pure helper returning a shallow copy of `record` where masked fields are
- * replaced with `"[REDACTED]"` (default) or omitted when `mode: 'omit'`.
+ * Pure helper returning a copy of `record` that keeps only the decision's
+ * `visibleFields`, minus anything covered by `maskedFields` at any depth. Every other
+ * value is replaced with `"[REDACTED]"` (default) or omitted when `mode: 'omit'`.
  * When `decision.allowed` is false, all fields are masked or omitted.
  */
 export function redactRecord<T extends Record<string, unknown>>(
   input: RedactRecordInput<T>
 ): Record<string, unknown> {
   const { record, decision, mode = 'redact', redactionPlaceholder = '[REDACTED]' } = input;
-  const maskedSet = new Set<string>(decision.maskedFields);
-  const result: Record<string, unknown> = {};
 
-  for (const [key, value] of Object.entries(record)) {
-    const shouldMask = !decision.allowed || maskedSet.has(key);
-    if (shouldMask) {
-      if (mode === 'redact') {
-        result[key] = redactionPlaceholder;
-      }
-      // In 'omit' mode, skip the key completely.
-    } else {
-      result[key] = value;
-    }
-  }
-
-  return result;
+  return filterFields(record, {
+    granted: new Set(decision.allowed ? decision.visibleFields : []),
+    masked: new Set(decision.maskedFields),
+    placeholder: mode === 'redact' ? redactionPlaceholder : undefined
+  });
 }

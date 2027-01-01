@@ -25,8 +25,7 @@ function extractModuleSpecifiers(source: string): string[] {
   const requirePattern = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
 
   for (const pattern of [staticPattern, dynamicPattern, requirePattern]) {
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(source)) !== null) {
+    for (const match of source.matchAll(pattern)) {
       if (match[1]) {
         specifiers.push(match[1]);
       }

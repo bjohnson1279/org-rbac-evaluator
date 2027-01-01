@@ -18,7 +18,7 @@ flowchart LR
   subgraph Targets["Four Deployment Targets"]
     Lib["ESM Library\n(org-rbac-evaluator)"]
     Node["Node HTTP Server\n(src/server.ts)"]
-    Docker["Node 22 Alpine Container\n(Dockerfile)"]
+    Docker["Node 24 Alpine Container\n(Dockerfile)"]
     Lambda["AWS Lambda Adapter\n(src/lambda.ts)"]
   end
 
@@ -336,7 +336,7 @@ Endpoints:
 
 Requests over the body limit get a `413`. Requests over the other limits get a `400`. The limits apply to the HTTP API only, not to the library or `EvaluateAccessRequestSchema`.
 
-### 3. Docker Container (Node 22 Alpine)
+### 3. Docker Container (Node 24 Alpine)
 
 ```bash
 docker build -t org-rbac-evaluator:latest .
